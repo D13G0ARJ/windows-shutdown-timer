@@ -2,8 +2,19 @@
 #  Apagado Pro - Programador de apagado / reinicio con interfaz moderna
 #  Usa shutdown.exe de Windows (el apagado sigue programado aunque
 #  cierres la ventana). Estado guardado en %LOCALAPPDATA%\ApagadoPro
+#
+#  Parametros (opcionales):
+#    -Lang es|en          fuerza el idioma (si no, usa el de Ajustes / Windows)
+#    -Screenshots <dir>   genera las capturas del README en <dir> y se cierra.
+#                         En este modo NUNCA se llama a shutdown.exe.
 # =====================================================================
+param(
+    [ValidateSet('', 'es', 'en')][string]$Lang = '',
+    [string]$Screenshots = ''
+)
 $ErrorActionPreference = 'Stop'
+$AppVersion = '1.0.0'
+$script:ShotMode = [bool]$Screenshots
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms, System.Drawing
 
 # ---------- Una sola instancia ----------
@@ -16,8 +27,9 @@ public static class ApxFg {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
 }
 '@
-$script:Mutex = New-Object System.Threading.Mutex($false, 'Local\ApagadoPro_SingleInstance')
-$script:ShowEvent = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::AutoReset, 'Local\ApagadoPro_Show')
+$instName = if ($script:ShotMode) { 'ApagadoPro_Shots' } else { 'ApagadoPro' }
+$script:Mutex = New-Object System.Threading.Mutex($false, "Local\$($instName)_SingleInstance")
+$script:ShowEvent = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::AutoReset, "Local\$($instName)_Show")
 $owned = $false
 try { $owned = $script:Mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $owned = $true }  # la anterior se cerro mal
 if (-not $owned) {
@@ -71,7 +83,7 @@ if (Test-Path $script:IcoPath) {
 }
 
 # ---------- Estado persistente ----------
-$StateDir  = Join-Path $env:LOCALAPPDATA 'ApagadoPro'
+$StateDir  = if ($script:ShotMode) { Join-Path $env:TEMP 'ApagadoPro_shots' } else { Join-Path $env:LOCALAPPDATA 'ApagadoPro' }
 $StateFile = Join-Path $StateDir 'estado.json'
 try { $script:BootTime = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime } catch { $script:BootTime = [datetime]::MinValue }
 
@@ -97,22 +109,134 @@ function Read-State {
 $CfgFile = Join-Path $StateDir 'ajustes.json'
 $PrepSeconds = 40   # segundos antes del apagado en que se cierra todo en orden
 function Read-Config {
-    $c = [ordered]@{ Warn = $true; Sound = $true; Docker = $true; CloseApps = $true }
-    if (Test-Path $CfgFile) {
+    $c = [ordered]@{ Warn = $true; Sound = $true; Docker = $true; CloseApps = $true; Lang = 'auto' }
+    if ((Test-Path $CfgFile) -and -not $script:ShotMode) {
         try {
             $j = Get-Content $CfgFile -Raw | ConvertFrom-Json
-            foreach ($k in @($c.Keys)) { if ($null -ne $j.$k) { $c[$k] = [bool]$j.$k } }
+            foreach ($k in @($c.Keys)) {
+                if ($null -eq $j.$k) { continue }
+                if ($k -eq 'Lang') { if (@('auto', 'es', 'en') -contains [string]$j.Lang) { $c.Lang = [string]$j.Lang } }
+                else { $c[$k] = [bool]$j.$k }
+            }
         } catch {}
     }
     return [pscustomobject]$c
 }
 function Save-Config {
+    if ($script:ShotMode) { return }
     if (-not (Test-Path $StateDir)) { New-Item -ItemType Directory -Path $StateDir -Force | Out-Null }
     $script:Cfg | ConvertTo-Json | Set-Content -Path $CfgFile -Encoding UTF8
 }
 $script:Cfg = Read-Config
 
+# ---------- Idioma ----------
+$script:Strings = @{
+  es = @{
+    culture = 'es-ES'; time_fmt = 'HH:mm'; date_fmt = "dddd d 'de' MMMM"
+    when_today = 'hoy a las {0}'; when_tomorrow = 'mañana a las {0}'; when_other = '{0} a las {1}'
+    tip_settings = 'Ajustes'; tip_min = 'Minimizar a la bandeja'; tip_close = 'Cerrar (el apagado sigue programado)'
+    status_idle = 'SIN PROGRAMAR'; status_s = 'SE APAGARÁ EN'; status_r = 'SE REINICIARÁ EN'
+    sub_idle = 'Elige un tiempo y pulsa Programar'
+    sec_alerts = 'AVISOS'
+    sw_warn = 'Avisarme antes de apagar'
+    sw_warn_d = 'Una ventana encima de todo a los 5 min y a 1 min, con Posponer y Cancelar.'
+    sw_sound = 'Sonido en el aviso'
+    sec_before = 'ANTES DE APAGAR (40 SEGUNDOS ANTES)'
+    sw_docker = 'Detener los contenedores de Docker'
+    sw_docker_d = 'Los apaga en orden para que sus bases de datos no se dañen.'
+    sw_close = 'Cerrar los programas con calma'
+    sw_close_d = 'Como pulsar la X en cada ventana: VS Code, navegadores y Slack guardan su estado. Si algo tiene cambios sin guardar te preguntará; si no estás, Windows lo cierra igual.'
+    info_services = 'Los servicios de Windows (como MySQL) ya se detienen en orden solos al apagar.'
+    sec_lang = 'IDIOMA'; lang_auto = 'Automático'
+    btn_done = 'Listo'
+    sec_action = 'ACCIÓN'; act_s = 'Apagar'; act_r = 'Reiniciar'
+    sec_when = 'CUÁNDO'; mode_in = 'Dentro de...'; mode_at = 'A una hora exacta'
+    lbl_hours = 'HORAS'; lbl_minutes = 'MINUTOS'; lbl_hour = 'HORA (0-23)'; lbl_minute = 'MINUTO'
+    btn_schedule = 'Programar'; btn_reschedule = 'Reprogramar'; btn_cancel = 'Cancelar'
+    toast_default = 'Puedes cerrar esta ventana: el apagado sigue programado.'
+    warn_win = 'Apagado Pro - Aviso'; tip_hide_warn = 'Ocultar aviso'
+    preview_s = 'Se apagará'; preview_r = 'Se reiniciará'; preview_if = 'Si reprogramas: {0}'
+    preview_fmt = '{0} {1}  ·  en {2}'; preview_min = 'Elige al menos 1 minuto.'
+    err_max = 'El máximo que permite Windows es 10 años.'
+    comment_s = 'Apagado Pro: tu PC se apagará {0}.'; comment_r = 'Apagado Pro: tu PC se reiniciará {0}.'
+    err_rejected = 'Windows rechazó la orden (código {0}).'
+    ok_s = 'Apagado programado para {0}.'; ok_r = 'Reinicio programado para {0}.'
+    postponed = 'Pospuesto {0} min: ahora será {1}.'; postponed_tray = 'Pospuesto {0} min. Nueva hora: {1}.'
+    warn_title_s = 'TU PC SE APAGARÁ EN'; warn_title_r = 'TU PC SE REINICIARÁ EN'
+    warn_sub_prepared = 'Cerrando programas en orden... Será {0}.'
+    warn_sub_prep = 'Será {0}. {1} segundos antes se cerrarán los programas en orden. Guarda lo que estés haciendo.'
+    warn_sub = 'Será {0}. Guarda lo que estés haciendo.'
+    toast_prep = 'Cerrando programas y Docker en orden antes de apagar...'
+    cancel_ok = 'Apagado cancelado. Tu PC seguirá encendida.'
+    cancel_none = 'No había ningún apagado pendiente en Windows.'
+    cancel_err = 'No se pudo cancelar (código {0}).'
+    tray_open = 'Abrir Apagado Pro'; tray_snooze = 'Posponer 15 min'; tray_cancel = 'Cancelar apagado'; tray_exit = 'Salir'
+    tray_hidden = 'Sigo aquí en la bandeja. Pasa el mouse para ver el tiempo restante.'
+    tray_hidden_pending = 'Sigo en la bandeja para avisarte y cerrar todo en orden. Para salir del todo: clic derecho en el icono > Salir.'
+    tray_tip_s = 'Apagado Pro - apagado en {0}'; tray_tip_r = 'Apagado Pro - reinicio en {0}'; tray_tip_idle = 'Apagado Pro - sin apagado programado'
+    exit_confirm = "El apagado sigue programado, pero si sales no habrá aviso previo ni cierre en orden de los programas.`n`n¿Salir de todas formas?"
+  }
+  en = @{
+    culture = 'en-US'; time_fmt = 'h:mm tt'; date_fmt = 'dddd, MMMM d'
+    when_today = 'today at {0}'; when_tomorrow = 'tomorrow at {0}'; when_other = '{0} at {1}'
+    tip_settings = 'Settings'; tip_min = 'Minimize to tray'; tip_close = 'Close (the shutdown stays scheduled)'
+    status_idle = 'NOT SCHEDULED'; status_s = 'SHUTTING DOWN IN'; status_r = 'RESTARTING IN'
+    sub_idle = 'Pick a time and press Schedule'
+    sec_alerts = 'ALERTS'
+    sw_warn = 'Warn me before shutting down'
+    sw_warn_d = 'A window on top of everything at 5 min and 1 min, with Snooze and Cancel.'
+    sw_sound = 'Play a sound with the alert'
+    sec_before = 'BEFORE SHUTDOWN (40 SECONDS BEFORE)'
+    sw_docker = 'Stop Docker containers'
+    sw_docker_d = "Stops them cleanly so their databases don't get corrupted."
+    sw_close = 'Close apps gracefully'
+    sw_close_d = "Like clicking the X on every window: VS Code, browsers and Slack save their state. Anything with unsaved changes will ask you; if you're away, Windows closes it anyway."
+    info_services = 'Windows services (like MySQL) are already stopped cleanly by Windows at shutdown.'
+    sec_lang = 'LANGUAGE'; lang_auto = 'Automatic'
+    btn_done = 'Done'
+    sec_action = 'ACTION'; act_s = 'Shut down'; act_r = 'Restart'
+    sec_when = 'WHEN'; mode_in = 'In...'; mode_at = 'At a set time'
+    lbl_hours = 'HOURS'; lbl_minutes = 'MINUTES'; lbl_hour = 'HOUR (0-23)'; lbl_minute = 'MINUTE'
+    btn_schedule = 'Schedule'; btn_reschedule = 'Reschedule'; btn_cancel = 'Cancel'
+    toast_default = 'You can close this window: the shutdown stays scheduled.'
+    warn_win = 'Apagado Pro - Alert'; tip_hide_warn = 'Hide alert'
+    preview_s = 'Shuts down'; preview_r = 'Restarts'; preview_if = 'If rescheduled: {0}'
+    preview_fmt = '{0} {1}  ·  in {2}'; preview_min = 'Pick at least 1 minute.'
+    err_max = 'Windows allows at most 10 years.'
+    comment_s = 'Apagado Pro: your PC will shut down {0}.'; comment_r = 'Apagado Pro: your PC will restart {0}.'
+    err_rejected = 'Windows rejected the command (code {0}).'
+    ok_s = 'Shutdown scheduled for {0}.'; ok_r = 'Restart scheduled for {0}.'
+    postponed = 'Snoozed {0} min: now {1}.'; postponed_tray = 'Snoozed {0} min. New time: {1}.'
+    warn_title_s = 'YOUR PC WILL SHUT DOWN IN'; warn_title_r = 'YOUR PC WILL RESTART IN'
+    warn_sub_prepared = 'Closing apps gracefully... It happens {0}.'
+    warn_sub_prep = 'It happens {0}. Apps will be closed gracefully {1} seconds before. Save your work.'
+    warn_sub = 'It happens {0}. Save your work.'
+    toast_prep = 'Closing apps and Docker gracefully before shutdown...'
+    cancel_ok = 'Shutdown canceled. Your PC will stay on.'
+    cancel_none = 'There was no pending shutdown in Windows.'
+    cancel_err = 'Could not cancel (code {0}).'
+    tray_open = 'Open Apagado Pro'; tray_snooze = 'Snooze 15 min'; tray_cancel = 'Cancel shutdown'; tray_exit = 'Exit'
+    tray_hidden = 'Still here in the tray. Hover over the icon to see the time left.'
+    tray_hidden_pending = "I'm in the tray to warn you and close everything cleanly. To quit completely: right-click the icon > Exit."
+    tray_tip_s = 'Apagado Pro - shutdown in {0}'; tray_tip_r = 'Apagado Pro - restart in {0}'; tray_tip_idle = 'Apagado Pro - nothing scheduled'
+    exit_confirm = "The shutdown stays scheduled, but if you exit there will be no alert and apps won't be closed gracefully.`n`nExit anyway?"
+  }
+}
+$script:LangCode = if ($Lang) { $Lang }
+    elseif ($script:Cfg.Lang -ne 'auto') { $script:Cfg.Lang }
+    elseif ([System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'es') { 'es' }
+    else { 'en' }
+$script:S = $script:Strings[$script:LangCode]
+function T([string]$key) { $v = $script:S[$key]; if ($null -eq $v) { $key } else { $v } }
+# Reemplaza {{clave}} en el XAML por el texto del idioma (escapado para XML)
+function Expand-Strings([string]$src) {
+    [regex]::Replace($src, '\{\{(\w+)\}\}', [System.Text.RegularExpressions.MatchEvaluator]{
+        param($m) [System.Security.SecurityElement]::Escape((T $m.Groups[1].Value))
+    })
+}
+
 function Invoke-ShutdownExe([string]$arguments) {
+    if ($script:ShotMode) { return 0 }   # modo capturas: jamas tocar el apagado real
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = "$env:windir\System32\shutdown.exe"
     $psi.Arguments = $arguments
@@ -124,7 +248,7 @@ function Invoke-ShutdownExe([string]$arguments) {
 }
 
 # ---------- Interfaz (XAML) ----------
-[xml]$xaml = @'
+$xamlSrc = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Apagado Pro" Width="460" SizeToContent="Height"
@@ -374,9 +498,9 @@ function Invoke-ShutdownExe([string]$arguments) {
             <TextBlock Text="Apagado Pro" Foreground="White" FontSize="15" FontWeight="SemiBold" Margin="11,0,0,0" VerticalAlignment="Center"/>
           </StackPanel>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-            <Button x:Name="BtnAjustes" Style="{StaticResource BtnTitle}" Content="&#xE713;" FontSize="13" ToolTip="Ajustes"/>
-            <Button x:Name="BtnMin" Style="{StaticResource BtnTitle}" Content="&#xE921;" ToolTip="Minimizar a la bandeja"/>
-            <Button x:Name="BtnClose" Style="{StaticResource BtnClose}" Content="&#xE8BB;" ToolTip="Cerrar (el apagado sigue programado)"/>
+            <Button x:Name="BtnAjustes" Style="{StaticResource BtnTitle}" Content="&#xE713;" FontSize="13" ToolTip="{{tip_settings}}"/>
+            <Button x:Name="BtnMin" Style="{StaticResource BtnTitle}" Content="&#xE921;" ToolTip="{{tip_min}}"/>
+            <Button x:Name="BtnClose" Style="{StaticResource BtnClose}" Content="&#xE8BB;" ToolTip="{{tip_close}}"/>
           </StackPanel>
         </Grid>
 
@@ -398,11 +522,11 @@ function Invoke-ShutdownExe([string]$arguments) {
           <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
               <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="#4B5164" VerticalAlignment="Center" Margin="0,0,7,0"/>
-              <TextBlock x:Name="LblStatus" Text="SIN PROGRAMAR" Foreground="#8A90A2" FontSize="11" FontWeight="Bold"/>
+              <TextBlock x:Name="LblStatus" Text="{{status_idle}}" Foreground="#8A90A2" FontSize="11" FontWeight="Bold"/>
             </StackPanel>
             <TextBlock x:Name="LblTime" Text="00:30:00" Foreground="White" FontSize="44" FontWeight="SemiBold"
                        HorizontalAlignment="Center" Margin="0,4,0,2"/>
-            <TextBlock x:Name="LblSub" Text="Elige un tiempo abajo" Foreground="#8A90A2" FontSize="13" HorizontalAlignment="Center"/>
+            <TextBlock x:Name="LblSub" Text="{{sub_idle}}" Foreground="#8A90A2" FontSize="13" HorizontalAlignment="Center"/>
           </StackPanel>
         </Grid>
 
@@ -410,64 +534,79 @@ function Invoke-ShutdownExe([string]$arguments) {
         <!-- Tarjeta de ajustes (se muestra con el engranaje) -->
         <Border x:Name="CardAjustes" Visibility="Collapsed" Margin="20,14,20,0" Padding="16" CornerRadius="16" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1">
           <StackPanel>
-            <TextBlock Text="AVISOS" Style="{StaticResource Caption}" HorizontalAlignment="Left" Margin="0,0,0,10"/>
+            <TextBlock Text="{{sec_alerts}}" Style="{StaticResource Caption}" HorizontalAlignment="Left" Margin="0,0,0,10"/>
             <CheckBox x:Name="SwWarn" Style="{StaticResource Switch}">
               <StackPanel>
-                <TextBlock Text="Avisarme antes de apagar" Style="{StaticResource SwTitle}"/>
-                <TextBlock Text="Una ventana encima de todo a los 5 min y a 1 min, con Posponer y Cancelar." Style="{StaticResource SwDesc}"/>
+                <TextBlock Text="{{sw_warn}}" Style="{StaticResource SwTitle}"/>
+                <TextBlock Text="{{sw_warn_d}}" Style="{StaticResource SwDesc}"/>
               </StackPanel>
             </CheckBox>
             <CheckBox x:Name="SwSound" Style="{StaticResource Switch}" Margin="0,14,0,0">
               <StackPanel>
-                <TextBlock Text="Sonido en el aviso" Style="{StaticResource SwTitle}"/>
+                <TextBlock Text="{{sw_sound}}" Style="{StaticResource SwTitle}"/>
               </StackPanel>
             </CheckBox>
 
             <Border Height="1" Background="{StaticResource Line}" Margin="0,16"/>
 
-            <TextBlock Text="ANTES DE APAGAR (40 SEGUNDOS ANTES)" Style="{StaticResource Caption}" HorizontalAlignment="Left" Margin="0,0,0,10"/>
+            <TextBlock Text="{{sec_before}}" Style="{StaticResource Caption}" HorizontalAlignment="Left" Margin="0,0,0,10"/>
             <CheckBox x:Name="SwDocker" Style="{StaticResource Switch}">
               <StackPanel>
-                <TextBlock Text="Detener los contenedores de Docker" Style="{StaticResource SwTitle}"/>
-                <TextBlock Text="Los apaga en orden para que sus bases de datos no se dañen." Style="{StaticResource SwDesc}"/>
+                <TextBlock Text="{{sw_docker}}" Style="{StaticResource SwTitle}"/>
+                <TextBlock Text="{{sw_docker_d}}" Style="{StaticResource SwDesc}"/>
               </StackPanel>
             </CheckBox>
             <CheckBox x:Name="SwClose" Style="{StaticResource Switch}" Margin="0,14,0,0">
               <StackPanel>
-                <TextBlock Text="Cerrar los programas con calma" Style="{StaticResource SwTitle}"/>
-                <TextBlock Text="Como pulsar la X en cada ventana: VS Code, navegadores y Slack guardan su estado. Si algo tiene cambios sin guardar te preguntará; si no estás, Windows lo cierra igual." Style="{StaticResource SwDesc}"/>
+                <TextBlock Text="{{sw_close}}" Style="{StaticResource SwTitle}"/>
+                <TextBlock Text="{{sw_close_d}}" Style="{StaticResource SwDesc}"/>
               </StackPanel>
             </CheckBox>
             <Border Margin="0,14,0,0" Padding="12,10" CornerRadius="10" Background="#10141D">
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <TextBlock Text="&#xE946;" FontFamily="{StaticResource Icons}" Foreground="#7C8BFF" FontSize="14" VerticalAlignment="Top" Margin="0,1,10,0"/>
-                <TextBlock Grid.Column="1" Text="Los servicios de Windows (como MySQL) ya se detienen en orden solos al apagar." Foreground="#C9CEDB" FontSize="12" TextWrapping="Wrap"/>
+                <TextBlock Grid.Column="1" Text="{{info_services}}" Foreground="#C9CEDB" FontSize="12" TextWrapping="Wrap"/>
               </Grid>
             </Border>
-            <Button x:Name="BtnListo" Style="{StaticResource BtnChip}" Content="Listo" Height="40" Margin="0,14,0,0"/>
+            <Border Height="1" Background="{StaticResource Line}" Margin="0,16"/>
+
+            <TextBlock Text="{{sec_lang}}" Style="{StaticResource Caption}" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+            <Border Background="#0E1118" CornerRadius="12" Padding="4">
+              <UniformGrid Columns="3">
+                <RadioButton x:Name="RbLangAuto" GroupName="lang" Style="{StaticResource Seg}" Content="{{lang_auto}}"/>
+                <RadioButton x:Name="RbLangEs" GroupName="lang" Style="{StaticResource Seg}" Content="Español"/>
+                <RadioButton x:Name="RbLangEn" GroupName="lang" Style="{StaticResource Seg}" Content="English"/>
+              </UniformGrid>
+            </Border>
+
+            <Grid Margin="0,14,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <Button x:Name="BtnListo" Style="{StaticResource BtnChip}" Content="{{btn_done}}" Height="40" Margin="0"/>
+              <TextBlock x:Name="LblVersion" Grid.Column="1" Text="" Foreground="#4E5568" FontSize="11" VerticalAlignment="Center" Margin="14,0,2,0"/>
+            </Grid>
           </StackPanel>
         </Border>
 
         <Border x:Name="CardConfig" Margin="20,14,20,0" Padding="16" CornerRadius="16" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1">
           <StackPanel>
-            <TextBlock Text="ACCIÓN" Style="{StaticResource Caption}" HorizontalAlignment="Left"/>
+            <TextBlock Text="{{sec_action}}" Style="{StaticResource Caption}" HorizontalAlignment="Left"/>
             <Border Background="#0E1118" CornerRadius="12" Padding="4">
               <UniformGrid Columns="2">
                 <RadioButton x:Name="RbApagar" GroupName="act" Style="{StaticResource Seg}" IsChecked="True">
-                  <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7E8;" FontFamily="{StaticResource Icons}" Margin="0,1,8,0" VerticalAlignment="Center"/><TextBlock Text="Apagar"/></StackPanel>
+                  <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7E8;" FontFamily="{StaticResource Icons}" Margin="0,1,8,0" VerticalAlignment="Center"/><TextBlock Text="{{act_s}}"/></StackPanel>
                 </RadioButton>
                 <RadioButton x:Name="RbReiniciar" GroupName="act" Style="{StaticResource Seg}">
-                  <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72C;" FontFamily="{StaticResource Icons}" Margin="0,1,8,0" VerticalAlignment="Center"/><TextBlock Text="Reiniciar"/></StackPanel>
+                  <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72C;" FontFamily="{StaticResource Icons}" Margin="0,1,8,0" VerticalAlignment="Center"/><TextBlock Text="{{act_r}}"/></StackPanel>
                 </RadioButton>
               </UniformGrid>
             </Border>
 
-            <TextBlock Text="CUÁNDO" Style="{StaticResource Caption}" HorizontalAlignment="Left" Margin="0,16,0,6"/>
+            <TextBlock Text="{{sec_when}}" Style="{StaticResource Caption}" HorizontalAlignment="Left" Margin="0,16,0,6"/>
             <Border Background="#0E1118" CornerRadius="12" Padding="4">
               <UniformGrid Columns="2">
-                <RadioButton x:Name="RbDentro" GroupName="mode" Style="{StaticResource Seg}" Content="Dentro de..." IsChecked="True"/>
-                <RadioButton x:Name="RbHora" GroupName="mode" Style="{StaticResource Seg}" Content="A una hora exacta"/>
+                <RadioButton x:Name="RbDentro" GroupName="mode" Style="{StaticResource Seg}" Content="{{mode_in}}" IsChecked="True"/>
+                <RadioButton x:Name="RbHora" GroupName="mode" Style="{StaticResource Seg}" Content="{{mode_at}}"/>
               </UniformGrid>
             </Border>
 
@@ -476,7 +615,7 @@ function Invoke-ShutdownExe([string]$arguments) {
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                  <TextBlock Text="HORAS" Style="{StaticResource Caption}"/>
+                  <TextBlock Text="{{lbl_hours}}" Style="{StaticResource Caption}"/>
                   <Border Background="#0E1118" CornerRadius="12" Padding="6">
                     <Grid>
                       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -487,7 +626,7 @@ function Invoke-ShutdownExe([string]$arguments) {
                   </Border>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
-                  <TextBlock Text="MINUTOS" Style="{StaticResource Caption}"/>
+                  <TextBlock Text="{{lbl_minutes}}" Style="{StaticResource Caption}"/>
                   <Border Background="#0E1118" CornerRadius="12" Padding="6">
                     <Grid>
                       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -513,7 +652,7 @@ function Invoke-ShutdownExe([string]$arguments) {
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                  <TextBlock Text="HORA (0-23)" Style="{StaticResource Caption}"/>
+                  <TextBlock Text="{{lbl_hour}}" Style="{StaticResource Caption}"/>
                   <Border Background="#0E1118" CornerRadius="12" Padding="6">
                     <Grid>
                       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -524,7 +663,7 @@ function Invoke-ShutdownExe([string]$arguments) {
                   </Border>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
-                  <TextBlock Text="MINUTO" Style="{StaticResource Caption}"/>
+                  <TextBlock Text="{{lbl_minute}}" Style="{StaticResource Caption}"/>
                   <Border Background="#0E1118" CornerRadius="12" Padding="6">
                     <Grid>
                       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -552,31 +691,32 @@ function Invoke-ShutdownExe([string]$arguments) {
           <Button x:Name="BtnProgramar" Grid.Column="0" Style="{StaticResource BtnPrimary}">
             <StackPanel Orientation="Horizontal">
               <TextBlock Text="&#xE916;" FontFamily="{StaticResource Icons}" Margin="0,1,9,0" VerticalAlignment="Center"/>
-              <TextBlock x:Name="LblProgramar" Text="Programar"/>
+              <TextBlock x:Name="LblProgramar" Text="{{btn_schedule}}"/>
             </StackPanel>
           </Button>
           <Button x:Name="BtnCancelar" Grid.Column="2" Style="{StaticResource BtnDanger}" IsEnabled="False">
             <StackPanel Orientation="Horizontal">
               <TextBlock Text="&#xE711;" FontFamily="{StaticResource Icons}" Margin="0,1,8,0" VerticalAlignment="Center"/>
-              <TextBlock Text="Cancelar"/>
+              <TextBlock Text="{{btn_cancel}}"/>
             </StackPanel>
           </Button>
         </Grid>
 
         <!-- Pie / mensajes -->
-        <TextBlock x:Name="LblToast" Text="Puedes cerrar esta ventana: el apagado sigue programado."
+        <TextBlock x:Name="LblToast" Text="{{toast_default}}"
                    Foreground="#5E6578" FontSize="12" HorizontalAlignment="Center" Margin="20,14,20,18" TextWrapping="Wrap" TextAlignment="Center"/>
       </StackPanel>
     </Border>
   </Border>
 </Window>
 '@
+[xml]$xaml = Expand-Strings $xamlSrc
 
 # ---------- Ventana de aviso (aparece encima de todo) ----------
-[xml]$xamlWarn = @'
+$xamlWarnSrc = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Apagado Pro - Aviso" Width="420" SizeToContent="Height"
+        Title="{{warn_win}}" Width="420" SizeToContent="Height"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         Topmost="True" ShowInTaskbar="False" ShowActivated="False" ResizeMode="NoResize"
         FontFamily="Segoe UI Variable Display, Segoe UI" UseLayoutRounding="True">
@@ -595,21 +735,22 @@ function Invoke-ShutdownExe([string]$arguments) {
           <TextBlock Text="&#xE7E8;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
         <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
-          <TextBlock x:Name="WarnTitle" Text="Tu PC se apagará en" Foreground="#FF9A7A" FontSize="12" FontWeight="Bold"/>
+          <TextBlock x:Name="WarnTitle" Text="{{warn_title_s}}" Foreground="#FF9A7A" FontSize="12" FontWeight="Bold"/>
           <TextBlock x:Name="WarnTime" Text="05:00" Foreground="White" FontSize="32" FontWeight="SemiBold" Margin="0,-2,0,0"/>
         </StackPanel>
-        <Button x:Name="BtnWarnHide" Grid.Column="2" Style="{DynamicResource BtnTitle}" Content="&#xE8BB;" VerticalAlignment="Top" ToolTip="Ocultar aviso"/>
+        <Button x:Name="BtnWarnHide" Grid.Column="2" Style="{DynamicResource BtnTitle}" Content="&#xE8BB;" VerticalAlignment="Top" ToolTip="{{tip_hide_warn}}"/>
       </Grid>
       <TextBlock x:Name="WarnSub" Text="" Foreground="#8A90A2" FontSize="12" TextWrapping="Wrap" Margin="0,10,4,0"/>
       <UniformGrid Columns="3" Margin="-3,10,1,0">
         <Button x:Name="BtnP15" Style="{DynamicResource BtnChip}" Content="+15 min" Height="38"/>
         <Button x:Name="BtnP30" Style="{DynamicResource BtnChip}" Content="+30 min" Height="38"/>
-        <Button x:Name="BtnWarnCancel" Style="{DynamicResource BtnDanger}" Content="Cancelar" Height="38" FontSize="13" Margin="3"/>
+        <Button x:Name="BtnWarnCancel" Style="{DynamicResource BtnDanger}" Content="{{btn_cancel}}" Height="38" FontSize="13" Margin="3"/>
       </UniformGrid>
     </StackPanel>
   </Border>
 </Window>
 '@
+[xml]$xamlWarn = Expand-Strings $xamlWarnSrc
 
 function Import-Xaml([xml]$doc) {
     $win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $doc))
@@ -639,7 +780,7 @@ if (Test-Path $script:PngPath) {
 }
 
 # ---------- Utilidades ----------
-$script:Culture = [System.Globalization.CultureInfo]::GetCultureInfo('es-ES')
+$script:Culture = [System.Globalization.CultureInfo]::GetCultureInfo((T 'culture'))
 function New-Color([string]$hex) { [System.Windows.Media.ColorConverter]::ConvertFromString($hex) }
 function New-Brush([string]$hex) { New-Object System.Windows.Media.SolidColorBrush (New-Color $hex) }
 
@@ -668,10 +809,10 @@ function Format-Human([TimeSpan]$ts) {
 
 function Format-When([datetime]$t) {
     $today = (Get-Date).Date
-    $hora = $t.ToString('HH:mm')
-    if ($t.Date -eq $today) { return "hoy a las $hora" }
-    if ($t.Date -eq $today.AddDays(1)) { return "mañana a las $hora" }
-    return ($t.ToString("dddd d 'de' MMMM", $script:Culture) + " a las $hora")
+    $hora = $t.ToString((T 'time_fmt'), $script:Culture)
+    if ($t.Date -eq $today) { return ((T 'when_today') -f $hora) }
+    if ($t.Date -eq $today.AddDays(1)) { return ((T 'when_tomorrow') -f $hora) }
+    return ((T 'when_other') -f $t.ToString((T 'date_fmt'), $script:Culture), $hora)
 }
 
 function Get-ActionName { if ($RbReiniciar.IsChecked) { 'Reiniciar' } else { 'Apagar' } }
@@ -715,7 +856,7 @@ function Set-RingColors([string]$c1, [string]$c2, [string]$glow) {
 }
 
 # ---------- Mensajes temporales ----------
-$script:ToastDefault = 'Puedes cerrar esta ventana: el apagado sigue programado.'
+$script:ToastDefault = T 'toast_default'
 $script:ToastTimer = New-Object System.Windows.Threading.DispatcherTimer
 $script:ToastTimer.Interval = [TimeSpan]::FromSeconds(5)
 $script:ToastTimer.Add_Tick({
@@ -735,14 +876,14 @@ $script:UrgentMode = $null
 
 function Update-Preview {
     $t = Get-PlannedTarget
-    $verbo = if ($RbReiniciar.IsChecked) { 'Se reiniciará' } else { 'Se apagará' }
+    $verbo = if ($RbReiniciar.IsChecked) { T 'preview_r' } else { T 'preview_s' }
     if (-not $t) {
-        $LblPreview.Text = 'Elige al menos 1 minuto.'
+        $LblPreview.Text = T 'preview_min'
         $BtnProgramar.IsEnabled = $false
     } else {
         $span = $t - (Get-Date)
-        $pre = if ($script:State) { 'Si reprogramas: ' + $verbo.ToLower() } else { $verbo }
-        $LblPreview.Text = "$pre $(Format-When $t)  ·  en $(Format-Human ($span.Add([TimeSpan]::FromSeconds(30))))"
+        $pre = if ($script:State) { (T 'preview_if') -f $verbo.ToLower() } else { $verbo }
+        $LblPreview.Text = (T 'preview_fmt') -f $pre, (Format-When $t), (Format-Human ($span.Add([TimeSpan]::FromSeconds(30))))
         $BtnProgramar.IsEnabled = $true
     }
     if (-not $script:State) { Update-Display }
@@ -757,7 +898,7 @@ function Update-Display {
         $total = ($script:State.Target - $script:State.Start).TotalSeconds
         $frac = if ($total -gt 0) { $remaining.TotalSeconds / $total } else { 0 }
         $isRestart = ($script:State.Action -eq 'Reiniciar')
-        $LblStatus.Text = if ($isRestart) { 'SE REINICIARÁ EN' } else { 'SE APAGARÁ EN' }
+        $LblStatus.Text = if ($isRestart) { T 'status_r' } else { T 'status_s' }
         $LblTime.Text = Format-Span $remaining
         $LblTime.Foreground = New-Brush '#FFFFFF'
         $whenTxt = Format-When $script:State.Target
@@ -772,23 +913,23 @@ function Update-Display {
         Set-Ring $frac
         Invoke-Checkpoints $remaining
         $BtnCancelar.IsEnabled = $true
-        $LblProgramar.Text = 'Reprogramar'
-        $tipTxt = if ($isRestart) { 'reinicio' } else { 'apagado' }
-        $script:Tray.Text = "Apagado Pro - $tipTxt en $(Format-Span $remaining)"
+        $LblProgramar.Text = T 'btn_reschedule'
+        $tipKey = if ($isRestart) { 'tray_tip_r' } else { 'tray_tip_s' }
+        $script:Tray.Text = (T $tipKey) -f (Format-Span $remaining)
     } else {
         $script:UrgentMode = $null
         Set-RingColors '#7C5CFF' '#2FB5FF' '#6C63FF'
         $StatusDot.Fill = New-Brush '#4B5164'
-        $LblStatus.Text = 'SIN PROGRAMAR'
+        $LblStatus.Text = T 'status_idle'
         $LblStatus.Foreground = New-Brush '#8A90A2'
         $t = Get-PlannedTarget
         if ($t) { $LblTime.Text = Format-Span (($t - $now).Add([TimeSpan]::FromSeconds(0.5))) } else { $LblTime.Text = '00:00:00' }
         $LblTime.Foreground = New-Brush '#4E5568'
-        $LblSub.Text = 'Elige un tiempo y pulsa Programar'
+        $LblSub.Text = T 'sub_idle'
         Set-Ring 0
         $BtnCancelar.IsEnabled = $false
-        $LblProgramar.Text = 'Programar'
-        $script:Tray.Text = 'Apagado Pro - sin apagado programado'
+        $LblProgramar.Text = T 'btn_schedule'
+        $script:Tray.Text = T 'tray_tip_idle'
     }
 }
 
@@ -805,15 +946,15 @@ Reset-Checkpoints
 function Set-Schedule([datetime]$target, [datetime]$start, [string]$action) {
     $secs = [int][math]::Ceiling(($target - (Get-Date)).TotalSeconds)
     if ($secs -lt 1) { $secs = 1 }
-    if ($secs -gt 315360000) { Show-Toast 'El máximo que permite Windows es 10 años.' '#FF8A8A'; return $false }
+    if ($secs -gt 315360000) { Show-Toast (T 'err_max') '#FF8A8A'; return $false }
     $flag = if ($action -eq 'Reiniciar') { '/r' } else { '/s' }
-    $verbo = if ($action -eq 'Reiniciar') { 'se reiniciara' } else { 'se apagara' }
+    $commentKey = if ($action -eq 'Reiniciar') { 'comment_r' } else { 'comment_s' }
 
     [void](Invoke-ShutdownExe '/a')   # quita cualquier apagado anterior (1116 = no habia ninguno)
-    $comment = "Apagado Pro: tu PC $verbo $(Format-When $target)."
+    $comment = ((T $commentKey) -f (Format-When $target)).Replace('"', "'")
     $code = Invoke-ShutdownExe "$flag /t $secs /c `"$comment`""
     if ($code -ne 0) {
-        Show-Toast "Windows rechazó la orden (código $code)." '#FF8A8A'
+        Show-Toast ((T 'err_rejected') -f $code) '#FF8A8A'
         return $false
     }
     $script:State = [pscustomobject]@{ Target = $target; Start = $start; Action = $action }
@@ -829,8 +970,8 @@ function Start-Schedule {
     if (-not $target) { return }
     $action = Get-ActionName
     if (Set-Schedule $target (Get-Date) $action) {
-        $accion = if ($action -eq 'Reiniciar') { 'Reinicio' } else { 'Apagado' }
-        Show-Toast "$accion programado para $(Format-When $target)."
+        $okKey = if ($action -eq 'Reiniciar') { 'ok_r' } else { 'ok_s' }
+        Show-Toast ((T $okKey) -f (Format-When $target))
     }
 }
 
@@ -839,9 +980,9 @@ function Move-Schedule([int]$mins) {
     $new = $script:State.Target.AddMinutes($mins)
     if ($new -lt (Get-Date).AddMinutes(1)) { $new = (Get-Date).AddMinutes($mins) }
     if (Set-Schedule $new $script:State.Start $script:State.Action) {
-        Show-Toast "Pospuesto $mins min: ahora será $(Format-When $new)."
+        Show-Toast ((T 'postponed') -f $mins, (Format-When $new))
         if ($script:TrayHidden) {
-            $script:Tray.ShowBalloonTip(3000, 'Apagado Pro', "Pospuesto $mins min. Nueva hora: $(Format-When $new).", [System.Windows.Forms.ToolTipIcon]::Info)
+            $script:Tray.ShowBalloonTip(3000, 'Apagado Pro', ((T 'postponed_tray') -f $mins, (Format-When $new)), [System.Windows.Forms.ToolTipIcon]::Info)
         }
     }
 }
@@ -850,17 +991,17 @@ function Move-Schedule([int]$mins) {
 function Update-Warn([TimeSpan]$rem) {
     if (-not $script:State) { return }
     $isR = ($script:State.Action -eq 'Reiniciar')
-    $WarnTitle.Text = if ($isR) { 'TU PC SE REINICIARÁ EN' } else { 'TU PC SE APAGARÁ EN' }
+    $WarnTitle.Text = if ($isR) { T 'warn_title_r' } else { T 'warn_title_s' }
     if ($rem.TotalSeconds -lt 0) { $rem = [TimeSpan]::Zero }
     $WarnTime.Text = if ($rem.TotalHours -lt 1) { '{0:00}:{1:00}' -f $rem.Minutes, $rem.Seconds } else { Format-Span $rem }
     $hayPrep = ($script:Cfg.Docker -or $script:Cfg.CloseApps)
     $cuando = Format-When $script:State.Target
     if ($script:Prepared) {
-        $WarnSub.Text = "Cerrando programas en orden... Se apaga $cuando."
+        $WarnSub.Text = (T 'warn_sub_prepared') -f $cuando
     } elseif ($hayPrep) {
-        $WarnSub.Text = "Será $cuando. $PrepSeconds segundos antes se cerrarán los programas en orden. Guarda lo que estés haciendo."
+        $WarnSub.Text = (T 'warn_sub_prep') -f $cuando, $PrepSeconds
     } else {
-        $WarnSub.Text = "Será $cuando. Guarda lo que estés haciendo."
+        $WarnSub.Text = (T 'warn_sub') -f $cuando
     }
 }
 
@@ -872,7 +1013,7 @@ function Show-Warn {
     $script:WarnWin.Left = $wa.Right - $script:WarnWin.ActualWidth
     $script:WarnWin.Top  = $wa.Bottom - $script:WarnWin.ActualHeight
     $script:WarnWin.Topmost = $false; $script:WarnWin.Topmost = $true
-    if ($script:Cfg.Sound) { [System.Media.SystemSounds]::Exclamation.Play() }
+    if ($script:Cfg.Sound -and -not $script:ShotMode) { [System.Media.SystemSounds]::Exclamation.Play() }
 }
 
 function Invoke-Checkpoints([TimeSpan]$rem) {
@@ -916,7 +1057,7 @@ function Start-Prep {
         } catch {}
     }
     if ($script:Cfg.CloseApps) { [void](Close-AppWindows) }
-    Show-Toast 'Cerrando programas y Docker en orden antes de apagar...' '#FF9A7A'
+    Show-Toast (T 'toast_prep') '#FF9A7A'
 }
 
 function Stop-Schedule {
@@ -925,22 +1066,22 @@ function Stop-Schedule {
     Remove-State
     Reset-Checkpoints
     Update-Display
-    if ($code -eq 0) { Show-Toast 'Apagado cancelado. Tu PC seguirá encendida.' }
-    elseif ($code -eq 1116) { Show-Toast 'No había ningún apagado pendiente en Windows.' '#E8C26A' }
-    else { Show-Toast "No se pudo cancelar (código $code)." '#FF8A8A' }
+    if ($code -eq 0) { Show-Toast (T 'cancel_ok') }
+    elseif ($code -eq 1116) { Show-Toast (T 'cancel_none') '#E8C26A' }
+    else { Show-Toast ((T 'cancel_err') -f $code) '#FF8A8A' }
 }
 
 # ---------- Bandeja del sistema ----------
 $script:Tray = New-Object System.Windows.Forms.NotifyIcon
 $script:Tray.Icon = $script:AppIcon
 $script:Tray.Text = 'Apagado Pro'
-$script:Tray.Visible = $true
+$script:Tray.Visible = -not $script:ShotMode
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
-$miOpen   = $menu.Items.Add('Abrir Apagado Pro')
-$miPost   = $menu.Items.Add('Posponer 15 min')
-$miCancel = $menu.Items.Add('Cancelar apagado')
+$miOpen   = $menu.Items.Add((T 'tray_open'))
+$miPost   = $menu.Items.Add((T 'tray_snooze'))
+$miCancel = $menu.Items.Add((T 'tray_cancel'))
 [void]$menu.Items.Add('-')
-$miExit   = $menu.Items.Add('Salir')
+$miExit   = $menu.Items.Add((T 'tray_exit'))
 $script:Tray.ContextMenuStrip = $menu
 $script:TrayTipShown = $false
 
@@ -956,7 +1097,7 @@ function Show-Main {
     [void]$window.Activate()
     $window.Topmost = $true; $window.Topmost = $false
 }
-function Hide-ToTray([string]$msg = 'Sigo aquí en la bandeja. Pasa el mouse para ver el tiempo restante.') {
+function Hide-ToTray([string]$msg = (T 'tray_hidden')) {
     $window.Hide()
     $script:TrayHidden = $true
     if (-not $script:TrayTipShown) {
@@ -967,25 +1108,27 @@ function Hide-ToTray([string]$msg = 'Sigo aquí en la bandeja. Pasa el mouse par
 # La X: si hay un apagado pendiente, se queda en la bandeja para poder avisar y cerrar todo en orden
 function Close-Main {
     if ($script:State -and ($script:Cfg.Warn -or $script:Cfg.Docker -or $script:Cfg.CloseApps)) {
-        Hide-ToTray 'Sigo en la bandeja para avisarte y cerrar todo en orden. Para salir del todo: clic derecho en el icono > Salir.'
+        Hide-ToTray (T 'tray_hidden_pending')
     } else { Exit-App }
 }
 function Request-Exit {
     if ($script:State -and ($script:Cfg.Warn -or $script:Cfg.Docker -or $script:Cfg.CloseApps)) {
-        $r = [System.Windows.MessageBox]::Show(
-            "El apagado sigue programado, pero si sales no habrá aviso previo ni cierre en orden de los programas.`n`n¿Salir de todas formas?",
-            'Apagado Pro', 'YesNo', 'Warning')
+        $r = [System.Windows.MessageBox]::Show((T 'exit_confirm'), 'Apagado Pro', 'YesNo', 'Warning')
         if ($r -ne 'Yes') { return }
     }
     Exit-App
 }
-function Exit-App {
+function Exit-App([switch]$Restart) {
     $script:Exiting = $true
     $script:Ticker.Stop()
     try { $script:WarnWin.Close() } catch {}
     $script:Tray.Visible = $false
     $script:Tray.Dispose()
     try { $script:Mutex.ReleaseMutex() } catch {}
+    if ($Restart) {
+        # se vuelve a abrir (p. ej. al cambiar de idioma); el apagado pendiente se retoma del estado guardado
+        Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$PSCommandPath`""
+    }
     $script:App.Shutdown()
 }
 
@@ -1028,6 +1171,19 @@ $SwWarn.Add_Click({   $script:Cfg.Warn = [bool]$SwWarn.IsChecked; $SwSound.IsEna
 $SwSound.Add_Click({  $script:Cfg.Sound = [bool]$SwSound.IsChecked; Save-Config })
 $SwDocker.Add_Click({ $script:Cfg.Docker = [bool]$SwDocker.IsChecked; Save-Config })
 $SwClose.Add_Click({  $script:Cfg.CloseApps = [bool]$SwClose.IsChecked; Save-Config })
+
+# Idioma: se guarda y la app se reabre en el idioma nuevo
+$LblVersion.Text = "v$AppVersion"
+switch ($script:Cfg.Lang) { 'es' { $RbLangEs.IsChecked = $true } 'en' { $RbLangEn.IsChecked = $true } default { $RbLangAuto.IsChecked = $true } }
+function Set-Language([string]$code) {
+    if ($script:Cfg.Lang -eq $code) { return }
+    $script:Cfg.Lang = $code
+    Save-Config
+    Exit-App -Restart
+}
+$RbLangAuto.Add_Click({ Set-Language 'auto' })
+$RbLangEs.Add_Click({ Set-Language 'es' })
+$RbLangEn.Add_Click({ Set-Language 'en' })
 
 $BtnProgramar.Add_Click({ Start-Schedule })
 $BtnCancelar.Add_Click({ Stop-Schedule })
@@ -1139,7 +1295,44 @@ $script:App.Add_DispatcherUnhandledException({
     $e.Handled = $true
     try { Show-Toast ("Error: " + $e.Exception.Message) '#FF8A8A' } catch {}
 })
-$window.Add_ContentRendered({ $window.Topmost = $true; [void]$window.Activate(); $window.Topmost = $false })
+if ($script:ShotMode) {
+    # ---------- Modo capturas (README): estados de ejemplo, sin tocar el apagado real ----------
+    if (-not (Test-Path $Screenshots)) { New-Item -ItemType Directory -Path $Screenshots -Force | Out-Null }
+    function Save-Shot($win, [string]$name) {
+        $el = $win.Content
+        $el.UpdateLayout()
+        $m = $el.Margin
+        $w = [int]($el.ActualWidth + $m.Left + $m.Right); $h = [int]($el.ActualHeight + $m.Top + $m.Bottom)
+        $rtb = New-Object System.Windows.Media.Imaging.RenderTargetBitmap ($w * 2), ($h * 2), 192, 192, ([System.Windows.Media.PixelFormats]::Pbgra32)
+        $rtb.Render($el)
+        $enc = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
+        $enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($rtb))
+        $fs = [IO.File]::Create((Join-Path $Screenshots "$($script:LangCode)-$name.png")); $enc.Save($fs); $fs.Close()
+    }
+    $window.Add_ContentRendered({
+        $script:ShotStep = 0
+        $script:ShotTimer = New-Object System.Windows.Threading.DispatcherTimer
+        $script:ShotTimer.Interval = [TimeSpan]::FromMilliseconds(700)
+        $script:ShotTimer.Add_Tick({
+            $script:ShotStep++
+            switch ($script:ShotStep) {
+                1 { Set-Duration 90 }
+                2 { Save-Shot $window 'main'
+                    $script:State = [pscustomobject]@{ Target = (Get-Date).AddMinutes(83).AddSeconds(12); Start = (Get-Date).AddMinutes(-37); Action = 'Apagar' }
+                    Reset-Checkpoints; $script:UrgentMode = $null; Update-Display }
+                3 { Save-Shot $window 'counting'; Show-Ajustes $true }
+                4 { Save-Shot $window 'settings'; Show-Ajustes $false
+                    $script:State = [pscustomobject]@{ Target = (Get-Date).AddSeconds(272); Start = (Get-Date).AddMinutes(-30); Action = 'Apagar' }
+                    Reset-Checkpoints; $script:UrgentMode = $null; Update-Display }
+                5 { Save-Shot $script:WarnWin 'alert'; Save-Shot $window 'urgent' }
+                default { $script:ShotTimer.Stop(); $script:State = $null; Exit-App }
+            }
+        })
+        $script:ShotTimer.Start()
+    })
+} else {
+    $window.Add_ContentRendered({ $window.Topmost = $true; [void]$window.Activate(); $window.Topmost = $false })
+}
 $window.Show()
 [void]$script:App.Run()
 

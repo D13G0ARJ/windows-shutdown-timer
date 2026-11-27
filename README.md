@@ -1,96 +1,101 @@
 ﻿<p align="center">
-  <img src="assets/icon.svg" width="112" alt="Icono de Apagado Pro">
+  <img src="assets/icon.svg" width="104" alt="Apagado Pro icon">
 </p>
 
 <h1 align="center">Apagado Pro</h1>
 
 <p align="center">
-  Programador de apagado y reinicio para Windows, con una interfaz moderna.<br>
-  Cuenta regresiva en vivo, avisos antes de apagar con opción de posponer, y cierre ordenado<br>
-  de tus programas y contenedores de Docker antes de que la PC se apague.
+  A modern shutdown &amp; restart timer for Windows.<br>
+  Live countdown, alerts with snooze before it happens, and a graceful close of your apps and Docker containers.
 </p>
 
-No necesitas instalar dependencias: es un script de PowerShell con interfaz WPF, y los dos vienen con Windows.
+<p align="center">
+  <a href="https://github.com/D13G0ARJ/windows-shutdown-timer/releases/latest/download/ApagadoPro.zip"><b>⬇ Download for Windows</b></a>
+  &nbsp;·&nbsp;
+  <a href="README.es.md">Leer en español</a>
+</p>
 
----
+<p align="center">
+  <img src="assets/screenshots/en-counting.png" width="300" alt="Countdown">
+  <img src="assets/screenshots/en-settings.png" width="300" alt="Settings">
+</p>
+<p align="center">
+  <img src="assets/screenshots/en-alert.png" width="420" alt="Alert before shutdown">
+</p>
 
-## Funciones
+Nothing to install: it's a PowerShell script with a WPF interface, both built into Windows. No admin rights needed.
+
+## Features
 
 | | |
 |---|---|
-| **Cuenta regresiva en vivo** | Un anillo que se va vaciando, con el tiempo restante (`01:23:45`) y la hora exacta del apagado. En los últimos 5 minutos el anillo pasa a naranja/rojo. |
-| **Apagar o reiniciar** | Se elige con un selector. |
-| **Dentro de X tiempo** | Horas y minutos con botones − / + (si los mantienes presionados avanzan rápido), con la rueda del mouse o escribiendo. Atajos: 15m, 30m, 1h, 1h 30, 2h y 3h. |
-| **A una hora exacta** | Por ejemplo `23:30`. Si esa hora ya pasó, se programa para mañana. |
-| **Aviso antes de apagar** | A los 5 minutos y a 1 minuto aparece una ventana encima de todo, con **+15 min**, **+30 min** y **Cancelar**. Puede sonar o no. |
-| **Cierre en orden** | 40 segundos antes del apagado: detiene los contenedores de Docker (`docker stop`) y cierra cada ventana como si pulsaras su X. Así VS Code, los navegadores, Slack y otros guardan su estado. |
-| **Bandeja del sistema** | Si pasas el mouse por el icono, ves el tiempo restante. Con clic derecho: Abrir, Posponer 15 min, Cancelar y Salir. |
-| **Recuerda el apagado** | Si cierras y vuelves a abrir la app, sigue mostrando la cuenta regresiva. |
-| **Atajos de teclado** | `Enter` programa y `Esc` la manda a la bandeja. |
+| **Live countdown** | A ring that drains with the time left (`01:23:45`) and the exact shutdown time. It turns orange/red in the last 5 minutes. |
+| **Shut down or restart** | Pick one with a toggle. |
+| **In X time** | Hours and minutes with − / + buttons (hold to repeat), mouse wheel or typing. Presets: 15m, 30m, 1h, 1h 30, 2h, 3h. |
+| **At a set time** | e.g. `23:30`. If that time has already passed today, it's scheduled for tomorrow. |
+| **Alert before shutdown** | At 5 minutes and at 1 minute a window pops up on top of everything with **+15 min**, **+30 min** and **Cancel**. Optional sound. |
+| **Graceful close** | 40 seconds before shutdown it stops Docker containers (`docker stop`) and closes every window as if you clicked its X, so VS Code, browsers, Slack and others save their state. |
+| **System tray** | Hover the icon to see the time left. Right-click: Open, Snooze 15 min, Cancel, Exit. |
+| **Remembers the schedule** | Close and reopen the app and the countdown is still there. |
+| **Single instance** | Opening it again brings the existing window to the front, even from the tray. |
+| **Spanish / English** | Follows your Windows language. You can change it in Settings. |
+| **Shortcuts** | `Enter` schedules, `Esc` sends it to the tray. |
 
-## Requisitos
+## Installation
 
-- Windows 10 u 11
-- Windows PowerShell 5.1 (viene incluido)
-- No necesita permisos de administrador
+1. **[Download `ApagadoPro.zip`](https://github.com/D13G0ARJ/windows-shutdown-timer/releases/latest/download/ApagadoPro.zip)** and extract it somewhere it can stay, for example `Documents\ApagadoPro`.
+2. **Double-click `Instalar.bat`** (*install*). It creates an **Apagado Pro** shortcut with its icon on the **Desktop** and in the **Start menu**, so you can also find it by searching in Windows. It also unblocks the downloaded files.
+3. Open **Apagado Pro**.
 
-## Instalación y uso
+> If you move the folder later, run `Instalar.bat` again so the shortcuts point to the new location.
 
-1. **Descarga el proyecto.** En esta página: botón verde **Code** → **Download ZIP**, y descomprímelo donde quieras que se quede (por ejemplo en `Documentos\ApagadoPro`). O con git:
-   ```powershell
-   git clone https://github.com/D13G0ARJ/windows-shutdown-timer.git
-   ```
-2. **Doble clic en `Instalar.bat`.** Crea el acceso directo **Apagado Pro**, con su ícono, en el **Escritorio** y en el **menú Inicio**, así también lo encuentras al buscarlo en Windows. Además desbloquea los archivos si los bajaste como ZIP.
-3. Abre **Apagado Pro** desde el Escritorio o el menú Inicio.
+**To uninstall:** double-click **`Desinstalar.bat`** (*uninstall*) to remove the shortcuts, then delete the folder.
 
-> Si después mueves la carpeta a otro lugar, vuelve a ejecutar `Instalar.bat` para que los accesos directos apunten a la nueva ubicación.
+**`Cancelar apagado (rapido).bat`** (*quick cancel*) cancels any scheduled shutdown without opening the app.
 
-Para quitarlo: doble clic en **`Desinstalar.bat`** (borra los accesos directos) y luego borra la carpeta.
+Requirements: Windows 10 or 11 with Windows PowerShell 5.1, which is included.
 
-Si ya está abierta, al abrirla otra vez se muestra la ventana existente aunque esté escondida en la bandeja. Nunca se abren dos copias.
+## How it works
 
-**`Cancelar apagado (rapido).bat`** cancela cualquier apagado programado sin abrir la interfaz.
+- The shutdown is scheduled with Windows' own `shutdown.exe /s` (or `/r`) `/t <seconds>`, so **it stays scheduled even if you close the app**.
+- Snoozing cancels the shutdown (`shutdown /a`) and schedules it again with the new time.
+- Windows can't be queried for a pending shutdown, so the app saves the target time in `%LOCALAPPDATA%\ApagadoPro\estado.json` and throws it away if that time has passed or the PC restarted since.
+- **The app itself** shows the alerts and does the graceful close, so it must be running, at least in the tray. If you close the window while a shutdown is pending, the app stays in the tray. To quit completely: right-click the icon > **Exit**.
 
-## Archivos
+## Notes
+
+- When a timeout is used, Windows **force-closes apps** at shutdown. That's why the graceful close exists: it gives apps 40 seconds to close properly first.
+- Windows services (MySQL, SQL Server, etc.) are stopped cleanly by Windows itself.
+- If you cancel from outside with `shutdown -a`, the app won't know and will keep showing the countdown. Use **Cancel** or `Cancelar apagado (rapido).bat`, which also clear the saved state.
+- The alert shows over normal windows and *borderless windowed* games. Games in exclusive fullscreen may cover it.
+
+## Project structure
 
 ```
-ApagadoPro.ps1                  La aplicación (interfaz WPF + lógica)
-Instalar.bat                    Crea los accesos directos (Escritorio + menú Inicio)
-Desinstalar.bat                 Quita los accesos directos
-Abrir Apagado Pro.bat           Abre la app sin instalar nada
-Cancelar apagado (rapido).bat   Cancela el apagado al instante
-assets/icon.svg                 Ícono original (vectorial)
-assets/icon.ico, icon.png       Ícono para Windows, generado desde el SVG
-tools/instalar.ps1              Lógica de Instalar/Desinstalar
-tools/build-icon.ps1            Regenera icon.ico e icon.png
+ApagadoPro.ps1                  The app (WPF UI + logic + ES/EN strings)
+Instalar.bat / Desinstalar.bat  Create / remove the shortcuts
+Abrir Apagado Pro.bat           Run the app without installing
+Cancelar apagado (rapido).bat   Cancel the shutdown instantly
+assets/icon.svg                 Source icon (vector)
+assets/icon.ico, icon.png       Windows icon, generated from the SVG
+assets/screenshots/             README screenshots (ES and EN)
+tools/instalar.ps1              Install/uninstall logic
+tools/build-icon.ps1            Rebuilds icon.ico and icon.png
 ```
 
-Si modificas el ícono, edita `assets/icon.svg` y su copia en `tools/build-icon.ps1` (usan las mismas rutas), y ejecuta:
+### Development
 
 ```powershell
+# Regenerate the README screenshots (never calls shutdown.exe in this mode)
+powershell -ExecutionPolicy Bypass -STA -File ApagadoPro.ps1 -Lang en -Screenshots assets\screenshots
+powershell -ExecutionPolicy Bypass -STA -File ApagadoPro.ps1 -Lang es -Screenshots assets\screenshots
+
+# Rebuild the icon after editing assets/icon.svg (and its copy in tools/build-icon.ps1)
 powershell -ExecutionPolicy Bypass -STA -File tools\build-icon.ps1
 ```
 
-La app guarda sus datos en `%LOCALAPPDATA%\ApagadoPro\`:
+To add a language, copy the `es` or `en` block in `$script:Strings` inside `ApagadoPro.ps1` and translate it.
 
-- `estado.json`: el apagado pendiente (hora objetivo, hora de inicio, acción)
-- `ajustes.json`: tus preferencias (avisos, sonido, Docker, cierre de programas)
+## License
 
-## Cómo funciona
-
-- El apagado lo programa Windows con `shutdown.exe /s` (o `/r`) y `/t <segundos>`. Por eso **sigue programado aunque cierres la app**.
-- Para posponer, la app cancela el apagado (`shutdown /a`) y lo vuelve a programar con la nueva hora.
-- Windows no permite consultar si hay un apagado pendiente. Por eso la app guarda la hora objetivo en `estado.json` y la descarta si ya pasó o si la PC se reinició después de programarla.
-- El aviso y el cierre en orden **los hace la app**, así que tiene que estar abierta, aunque sea minimizada en la bandeja. Si cierras la ventana con un apagado pendiente, la app se queda en la bandeja. Para salir del todo: clic derecho en el icono > **Salir**.
-
-## Notas
-
-- Cuando hay un tiempo de espera, Windows **fuerza el cierre** de las aplicaciones al apagar. Por eso existe el cierre en orden: les da 40 segundos para cerrarse bien antes de eso.
-- Los servicios de Windows (MySQL, SQL Server, etc.) los detiene Windows en orden por su cuenta al apagar.
-- Si cancelas desde fuera con `shutdown -a`, la app no se entera y seguirá mostrando la cuenta regresiva. Usa el botón **Cancelar** o `Cancelar apagado (rapido).bat`, que también borran el estado guardado.
-- El aviso aparece encima de ventanas normales y de juegos en *ventana sin bordes*. Los juegos en pantalla completa exclusiva lo pueden tapar.
-
-## Licencia
-
-MIT
-
+[MIT](LICENSE)
