@@ -7,9 +7,22 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms, System.Drawing
 
 # ---------- Una sola instancia ----------
+# Si ya hay una abierta, se le pide que se muestre al frente y esta segunda copia se cierra sola.
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class ApxFg {
+  [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int pid);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+}
+'@
 $script:Mutex = New-Object System.Threading.Mutex($false, 'Local\ApagadoPro_SingleInstance')
-if (-not $script:Mutex.WaitOne(0)) {
-    [System.Windows.MessageBox]::Show('Apagado Pro ya está abierto. Búscalo en la bandeja del sistema (junto al reloj).', 'Apagado Pro') | Out-Null
+$script:ShowEvent = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::AutoReset, 'Local\ApagadoPro_Show')
+$owned = $false
+try { $owned = $script:Mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $owned = $true }  # la anterior se cerro mal
+if (-not $owned) {
+    [void][ApxFg]::AllowSetForegroundWindow(-1)   # deja que la ventana abierta pase al frente
+    [void]$script:ShowEvent.Set()
     exit
 }
 
@@ -914,7 +927,16 @@ $script:TrayTipShown = $false
 
 $script:TrayHidden = $false
 $script:Exiting = $false
-function Show-Main { $script:TrayHidden = $false; $window.Show(); $window.WindowState = 'Normal'; $window.Activate() | Out-Null; $window.Topmost = $true; $window.Topmost = $false }
+function Show-Main {
+    $script:TrayHidden = $false
+    $window.Show()
+    $window.WindowState = 'Normal'
+    $h = (New-Object System.Windows.Interop.WindowInteropHelper $window).Handle
+    [void][ApxFg]::ShowWindow($h, 9)   # SW_RESTORE
+    [void][ApxFg]::SetForegroundWindow($h)
+    [void]$window.Activate()
+    $window.Topmost = $true; $window.Topmost = $false
+}
 function Hide-ToTray([string]$msg = 'Sigo aquí en la bandeja. Pasa el mouse para ver el tiempo restante.') {
     $window.Hide()
     $script:TrayHidden = $true
@@ -1080,7 +1102,11 @@ if ($script:State) {
 
 $script:Ticker = New-Object System.Windows.Threading.DispatcherTimer
 $script:Ticker.Interval = [TimeSpan]::FromMilliseconds(500)
-$script:Ticker.Add_Tick({ Update-Preview; if ($script:State) { Update-Display } })
+$script:Ticker.Add_Tick({
+    if ($script:ShowEvent.WaitOne(0)) { Show-Main }   # alguien abrio el acceso directo otra vez
+    Update-Preview
+    if ($script:State) { Update-Display }
+})
 
 Update-Preview
 Update-Display
