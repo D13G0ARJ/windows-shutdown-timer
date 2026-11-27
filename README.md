@@ -1,8 +1,16 @@
-﻿# ⏻ Apagado Pro
+﻿<p align="center">
+  <img src="assets/icon.svg" width="112" alt="Icono de Apagado Pro">
+</p>
 
-Programador de apagado y reinicio para Windows, con una interfaz moderna. Cuenta regresiva en vivo, avisos antes de apagar con opción de posponer, y cierre ordenado de tus programas y contenedores de Docker antes de que la PC se apague.
+<h1 align="center">Apagado Pro</h1>
 
-No hay que instalar nada: es un solo script de PowerShell que usa WPF, y los dos vienen con Windows.
+<p align="center">
+  Programador de apagado y reinicio para Windows, con una interfaz moderna.<br>
+  Cuenta regresiva en vivo, avisos antes de apagar con opción de posponer, y cierre ordenado<br>
+  de tus programas y contenedores de Docker antes de que la PC se apague.
+</p>
+
+No necesitas instalar dependencias: es un script de PowerShell con interfaz WPF, y los dos vienen con Windows.
 
 ---
 
@@ -28,23 +36,18 @@ No hay que instalar nada: es un solo script de PowerShell que usa WPF, y los dos
 
 ## Instalación y uso
 
-1. Descarga o clona el repositorio:
+1. **Descarga el proyecto.** En esta página: botón verde **Code** → **Download ZIP**, y descomprímelo donde quieras que se quede (por ejemplo en `Documentos\ApagadoPro`). O con git:
    ```powershell
    git clone https://github.com/D13G0ARJ/windows-shutdown-timer.git
    ```
-2. Doble clic en **`Abrir Apagado Pro.bat`**.
+2. **Doble clic en `Instalar.bat`.** Crea el acceso directo **Apagado Pro**, con su ícono, en el **Escritorio** y en el **menú Inicio**, así también lo encuentras al buscarlo en Windows. Además desbloquea los archivos si los bajaste como ZIP.
+3. Abre **Apagado Pro** desde el Escritorio o el menú Inicio.
 
-Para tener un acceso directo en el Escritorio con el icono de encendido, ejecuta esto una vez en PowerShell desde la carpeta del proyecto:
+> Si después mueves la carpeta a otro lugar, vuelve a ejecutar `Instalar.bat` para que los accesos directos apunten a la nueva ubicación.
 
-```powershell
-$ws  = New-Object -ComObject WScript.Shell
-$lnk = $ws.CreateShortcut("$env:USERPROFILE\Desktop\Apagado Pro.lnk")
-$lnk.TargetPath   = "$env:windir\System32\WindowsPowerShell\v1.0\powershell.exe"
-$lnk.Arguments    = "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$PWD\ApagadoPro.ps1`""
-$lnk.IconLocation = "$env:windir\System32\shell32.dll,27"
-$lnk.WindowStyle  = 7
-$lnk.Save()
-```
+Para quitarlo: doble clic en **`Desinstalar.bat`** (borra los accesos directos) y luego borra la carpeta.
+
+Si ya está abierta, al abrirla otra vez se muestra la ventana existente aunque esté escondida en la bandeja. Nunca se abren dos copias.
 
 **`Cancelar apagado (rapido).bat`** cancela cualquier apagado programado sin abrir la interfaz.
 
@@ -52,8 +55,20 @@ $lnk.Save()
 
 ```
 ApagadoPro.ps1                  La aplicación (interfaz WPF + lógica)
-Abrir Apagado Pro.bat           Lanzador (abre la app sin ventana de consola)
+Instalar.bat                    Crea los accesos directos (Escritorio + menú Inicio)
+Desinstalar.bat                 Quita los accesos directos
+Abrir Apagado Pro.bat           Abre la app sin instalar nada
 Cancelar apagado (rapido).bat   Cancela el apagado al instante
+assets/icon.svg                 Ícono original (vectorial)
+assets/icon.ico, icon.png       Ícono para Windows, generado desde el SVG
+tools/instalar.ps1              Lógica de Instalar/Desinstalar
+tools/build-icon.ps1            Regenera icon.ico e icon.png
+```
+
+Si modificas el ícono, edita `assets/icon.svg` y su copia en `tools/build-icon.ps1` (usan las mismas rutas), y ejecuta:
+
+```powershell
+powershell -ExecutionPolicy Bypass -STA -File tools\build-icon.ps1
 ```
 
 La app guarda sus datos en `%LOCALAPPDATA%\ApagadoPro\`:

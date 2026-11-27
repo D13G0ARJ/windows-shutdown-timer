@@ -63,6 +63,12 @@ try {
     if ($large[0] -ne [IntPtr]::Zero) { $script:AppIcon = [System.Drawing.Icon]::FromHandle($large[0]) }
 } catch {}
 if (-not $script:AppIcon) { $script:AppIcon = [System.Drawing.SystemIcons]::Application }
+# Icono propio (assets\icon.ico); el de shell32 queda solo como respaldo
+$script:IcoPath = Join-Path $PSScriptRoot 'assets\icon.ico'
+$script:PngPath = Join-Path $PSScriptRoot 'assets\icon.png'
+if (Test-Path $script:IcoPath) {
+    try { $script:AppIcon = New-Object System.Drawing.Icon $script:IcoPath, ([System.Windows.Forms.SystemInformation]::SmallIconSize) } catch {}
+}
 
 # ---------- Estado persistente ----------
 $StateDir  = Join-Path $env:LOCALAPPDATA 'ApagadoPro'
@@ -353,15 +359,18 @@ function Invoke-ShutdownExe([string]$arguments) {
         <!-- Barra de titulo -->
         <Grid x:Name="TitleBar" Background="Transparent" Height="52" Margin="18,6,10,0">
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <Border Width="28" Height="28" CornerRadius="8">
-              <Border.Background>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                  <GradientStop Color="#7C5CFF" Offset="0"/>
-                  <GradientStop Color="#2FB5FF" Offset="1"/>
-                </LinearGradientBrush>
-              </Border.Background>
-              <TextBlock Text="&#xE7E8;" FontFamily="{StaticResource Icons}" FontSize="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Border>
+            <Grid Width="28" Height="28">
+              <Border x:Name="LogoFallback" CornerRadius="8">
+                <Border.Background>
+                  <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#7C5CFF" Offset="0"/>
+                    <GradientStop Color="#2FB5FF" Offset="1"/>
+                  </LinearGradientBrush>
+                </Border.Background>
+                <TextBlock Text="&#xE7E8;" FontFamily="{StaticResource Icons}" FontSize="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+              <Image x:Name="LogoImg" RenderOptions.BitmapScalingMode="HighQuality"/>
+            </Grid>
             <TextBlock Text="Apagado Pro" Foreground="White" FontSize="15" FontWeight="SemiBold" Margin="11,0,0,0" VerticalAlignment="Center"/>
           </StackPanel>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -614,10 +623,20 @@ $window = Import-Xaml $xaml
 $script:WarnWin = Import-Xaml $xamlWarn
 $script:WarnWin.Resources.MergedDictionaries.Add($window.Resources)
 try {
-    $window.Icon = [System.Windows.Interop.Imaging]::CreateBitmapSourceFromHIcon(
-        $script:AppIcon.Handle, [System.Windows.Int32Rect]::Empty,
-        [System.Windows.Media.Imaging.BitmapSizeOptions]::FromEmptyOptions())
+    if (Test-Path $script:IcoPath) {
+        $window.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create([Uri]$script:IcoPath)
+    } else {
+        $window.Icon = [System.Windows.Interop.Imaging]::CreateBitmapSourceFromHIcon(
+            $script:AppIcon.Handle, [System.Windows.Int32Rect]::Empty,
+            [System.Windows.Media.Imaging.BitmapSizeOptions]::FromEmptyOptions())
+    }
 } catch {}
+if (Test-Path $script:PngPath) {
+    try {
+        $LogoImg.Source = New-Object System.Windows.Media.Imaging.BitmapImage ([Uri]$script:PngPath)
+        $LogoFallback.Visibility = 'Collapsed'
+    } catch {}
+}
 
 # ---------- Utilidades ----------
 $script:Culture = [System.Globalization.CultureInfo]::GetCultureInfo('es-ES')
