@@ -5,3 +5,5 @@
 *.png binary
 .gitattributes export-ignore
 assets/screenshots export-ignore
+movil export-ignore
+tools/build-android-icons.ps1 export-ignore

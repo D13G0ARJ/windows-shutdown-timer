@@ -1,0 +1,10 @@
+{
+  "appId": "io.github.d13g0arj.apagadopro",
+  "appName": "Apagado Pro",
+  "webDir": "dist",
+  "server": { "androidScheme": "http", "cleartext": true },
+  "android": { "backgroundColor": "#0c0e14" },
+  "plugins": {
+    "SystemBars": { "insetsHandling": "css", "style": "DARK" }
+  }
+}

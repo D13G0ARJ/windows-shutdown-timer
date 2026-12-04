@@ -12,6 +12,8 @@
 <p align="center">
   <a href="https://github.com/D13G0ARJ/windows-shutdown-timer/releases/latest/download/ApagadoPro.zip"><b>⬇ Download for Windows</b></a>
   &nbsp;·&nbsp;
+  <a href="https://github.com/D13G0ARJ/windows-shutdown-timer/releases/latest/download/ApagadoPro.apk"><b>📱 Android app</b></a>
+  &nbsp;·&nbsp;
   <a href="README.es.md">Leer en español</a>
 </p>
 
@@ -38,8 +40,22 @@ Nothing to install: it's a PowerShell script with a WPF interface, both built in
 | **System tray** | Hover the icon to see the time left. Right-click: Open, Snooze 15 min, Cancel, Exit. |
 | **Remembers the schedule** | Close and reopen the app and the countdown is still there. |
 | **Single instance** | Opening it again brings the existing window to the front, even from the tray. |
+| **Control from your phone** | Optional Android app to schedule, snooze and cancel from your phone on the same Wi-Fi. See below. |
 | **Spanish / English** | Follows your Windows language. You can change it in Settings. |
 | **Shortcuts** | `Enter` schedules, `Esc` sends it to the tray. |
+
+## Control from your phone (Android)
+
+<p align="center">
+  <img src="assets/screenshots/en-phone-app.png" width="260" alt="Android app">
+  <img src="assets/screenshots/en-phone.png" width="300" alt="Pairing code on the PC">
+</p>
+
+1. On the PC: **⚙ Settings → turn on “Control from your phone”**. Windows asks once for permission to add a firewall rule (private networks only).
+2. **[Download `ApagadoPro.apk`](https://github.com/D13G0ARJ/windows-shutdown-timer/releases/latest/download/ApagadoPro.apk)** on your phone and install it (Android may ask you to allow installing apps from your browser).
+3. Open the app: it finds the PC on your Wi-Fi (or type its IP). Press **Pair a phone** on the PC and enter the 4-digit code.
+
+The phone and the PC talk directly over your local network (ports 8790/8791); nothing goes through the internet. The code expires in 3 minutes, and each paired phone gets its own key, which you can revoke with **Unpair all**. Turning the option off closes the ports.
 
 ## Installation
 
@@ -79,8 +95,10 @@ Cancelar apagado (rapido).bat   Cancel the shutdown instantly
 assets/icon.svg                 Source icon (vector)
 assets/icon.ico, icon.png       Windows icon, generated from the SVG
 assets/screenshots/             README screenshots (ES and EN)
+movil/                          Android app (Capacitor + React)
 tools/instalar.ps1              Install/uninstall logic
 tools/build-icon.ps1            Rebuilds icon.ico and icon.png
+tools/build-android-icons.ps1   Images for the Android icon
 ```
 
 ### Development
@@ -92,6 +110,15 @@ powershell -ExecutionPolicy Bypass -STA -File ApagadoPro.ps1 -Lang es -Screensho
 
 # Rebuild the icon after editing assets/icon.svg (and its copy in tools/build-icon.ps1)
 powershell -ExecutionPolicy Bypass -STA -File tools\build-icon.ps1
+```
+
+Android app (needs Node.js and Android Studio):
+
+```powershell
+cd movil
+npm install
+npm run android          # builds the web part and copies it to android/
+cd android; .\gradlew assembleRelease
 ```
 
 To add a language, copy the `es` or `en` block in `$script:Strings` inside `ApagadoPro.ps1` and translate it.

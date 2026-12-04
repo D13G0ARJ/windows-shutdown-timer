@@ -1,4 +1,4 @@
-<p align="center">
+﻿<p align="center">
   <img src="assets/icon.svg" width="104" alt="Ícono de Apagado Pro">
 </p>
 
@@ -11,6 +11,8 @@
 
 <p align="center">
   <a href="https://github.com/D13G0ARJ/windows-shutdown-timer/releases/latest/download/ApagadoPro.zip"><b>⬇ Descargar para Windows</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/D13G0ARJ/windows-shutdown-timer/releases/latest/download/ApagadoPro.apk"><b>📱 App para Android</b></a>
   &nbsp;·&nbsp;
   <a href="README.md">Read in English</a>
 </p>
@@ -38,8 +40,22 @@ No necesitas instalar dependencias: es un script de PowerShell con interfaz WPF,
 | **Bandeja del sistema** | Si pasas el mouse por el icono, ves el tiempo restante. Con clic derecho: Abrir, Posponer 15 min, Cancelar y Salir. |
 | **Recuerda el apagado** | Si cierras y vuelves a abrir la app, sigue mostrando la cuenta regresiva. |
 | **Una sola copia** | Si ya está abierta, al abrirla otra vez se muestra la ventana existente, aunque esté en la bandeja. |
+| **Control desde el teléfono** | App opcional para Android: programa, pospone y cancela desde el teléfono en la misma red Wi-Fi. Más abajo está cómo. |
 | **Español / inglés** | Usa el idioma de Windows. Lo puedes cambiar en Ajustes. |
 | **Atajos de teclado** | `Enter` programa y `Esc` la manda a la bandeja. |
+
+## Control desde el teléfono (Android)
+
+<p align="center">
+  <img src="assets/screenshots/es-phone-app.png" width="260" alt="App de Android">
+  <img src="assets/screenshots/es-phone.png" width="300" alt="Código de vinculación en el PC">
+</p>
+
+1. En el PC: **⚙ Ajustes → activa “Controlar desde el teléfono”**. Windows pide permiso una sola vez para crear una regla del firewall (solo redes privadas).
+2. **[Descarga `ApagadoPro.apk`](https://github.com/D13G0ARJ/windows-shutdown-timer/releases/latest/download/ApagadoPro.apk)** en el teléfono e instálala (Android puede pedirte permitir instalar apps desde el navegador).
+3. Abre la app: encuentra el PC en tu Wi-Fi (o escribe su IP). En el PC pulsa **Vincular teléfono** y escribe el código de 4 cifras.
+
+El teléfono y el PC hablan directamente por tu red local (puertos 8790/8791); nada pasa por internet. El código vence a los 3 minutos y cada teléfono vinculado recibe su propia llave, que puedes anular con **Desvincular todos**. Al apagar la opción se cierran los puertos.
 
 ## Instalación
 
@@ -79,8 +95,10 @@ Cancelar apagado (rapido).bat   Cancela el apagado al instante
 assets/icon.svg                 Ícono original (vectorial)
 assets/icon.ico, icon.png       Ícono para Windows, generado desde el SVG
 assets/screenshots/             Capturas del README (ES y EN)
+movil/                          App de Android (Capacitor + React)
 tools/instalar.ps1              Lógica de Instalar/Desinstalar
 tools/build-icon.ps1            Regenera icon.ico e icon.png
+tools/build-android-icons.ps1   Imágenes del ícono de Android
 ```
 
 ### Desarrollo
@@ -92,6 +110,15 @@ powershell -ExecutionPolicy Bypass -STA -File ApagadoPro.ps1 -Lang en -Screensho
 
 # Regenerar el ícono después de editar assets/icon.svg (y su copia en tools/build-icon.ps1)
 powershell -ExecutionPolicy Bypass -STA -File tools\build-icon.ps1
+```
+
+App de Android (necesita Node.js y Android Studio):
+
+```powershell
+cd movil
+npm install
+npm run android          # compila la parte web y la copia a android/
+cd android; .\gradlew assembleRelease
 ```
 
 Para agregar otro idioma, copia el bloque `es` o `en` de `$script:Strings` dentro de `ApagadoPro.ps1` y tradúcelo.

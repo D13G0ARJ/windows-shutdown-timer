@@ -13,7 +13,7 @@ param(
     [string]$Screenshots = ''
 )
 $ErrorActionPreference = 'Stop'
-$AppVersion = '1.0.0'
+$AppVersion = '1.1.0'
 $script:ShotMode = [bool]$Screenshots
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms, System.Drawing
 
@@ -67,6 +67,113 @@ public static class ApxWin {
   }
 }
 '@
+# ---------- Servidor para la app del telefono ----------
+# HTTP minimo (TcpListener: no necesita permisos de administrador) + descubrimiento por UDP.
+# Los hilos de red solo encolan pedidos; la interfaz los atiende en su propio hilo (ver Invoke-ApiQueue).
+Add-Type -TypeDefinition @'
+using System; using System.Collections.Concurrent; using System.IO; using System.Net; using System.Net.Sockets;
+using System.Text; using System.Threading;
+public class ApxRequest {
+  public string Method = "", Path = "", Body = "", Token = "", Remote = "";
+  public int Status = 200; public string Response = "{}";
+  public ManualResetEventSlim Done = new ManualResetEventSlim(false);
+}
+public static class ApxServer {
+  public static ConcurrentQueue<ApxRequest> Queue = new ConcurrentQueue<ApxRequest>();
+  public static volatile string Discovery = "{}";
+  public static volatile string Error = null;
+  public static volatile bool Running = false;
+  static TcpListener tcp; static UdpClient udp;
+
+  public static bool Start(int port, int udpPort) {
+    if (Running) return true;
+    Error = null;
+    try { tcp = new TcpListener(IPAddress.Any, port); tcp.Start(); }
+    catch (Exception e) { Error = "TCP " + port + ": " + e.Message; return false; }
+    try { udp = new UdpClient(new IPEndPoint(IPAddress.Any, udpPort)); }
+    catch (Exception e) { Error = "UDP " + udpPort + ": " + e.Message; }
+    Running = true;
+    new Thread(AcceptLoop) { IsBackground = true }.Start();
+    if (udp != null) new Thread(UdpLoop) { IsBackground = true }.Start();
+    return true;
+  }
+  public static void Stop() {
+    Running = false;
+    try { if (tcp != null) tcp.Stop(); } catch {}
+    try { if (udp != null) udp.Close(); } catch {}
+    tcp = null; udp = null;
+  }
+  static void UdpLoop() {
+    var u = udp;
+    while (Running && u != null) {
+      try {
+        var ep = new IPEndPoint(IPAddress.Any, 0);
+        var data = u.Receive(ref ep);
+        if (Encoding.ASCII.GetString(data).Trim() == "APAGADOPRO?") {
+          var r = Encoding.UTF8.GetBytes(Discovery);
+          u.Send(r, r.Length, ep);
+        }
+      } catch { if (!Running) break; }
+    }
+  }
+  static void AcceptLoop() {
+    var t = tcp;
+    while (Running && t != null) {
+      TcpClient c;
+      try { c = t.AcceptTcpClient(); } catch { if (!Running) break; continue; }
+      ThreadPool.QueueUserWorkItem(_ => Handle(c));
+    }
+  }
+  static void Handle(TcpClient c) {
+    try {
+      c.ReceiveTimeout = 5000; c.SendTimeout = 5000;
+      var s = c.GetStream();
+      var head = new MemoryStream(); int b, n = 0;
+      // cabeceras hasta \r\n\r\n (maximo 8 KB)
+      while (head.Length < 8192 && (b = s.ReadByte()) != -1) {
+        head.WriteByte((byte)b);
+        n = (b == '\r' || b == '\n') ? n + 1 : 0;
+        if (n == 4) break;
+      }
+      var lines = Encoding.ASCII.GetString(head.ToArray()).Split(new[] { "\r\n" }, StringSplitOptions.None);
+      var first = lines[0].Split(' ');
+      if (first.Length < 2) { c.Close(); return; }
+      var req = new ApxRequest { Method = first[0].ToUpperInvariant(), Path = first[1].Split('?')[0] };
+      req.Remote = ((IPEndPoint)c.Client.RemoteEndPoint).Address.ToString();
+      int len = 0;
+      foreach (var l in lines) {
+        int i = l.IndexOf(':'); if (i < 0) continue;
+        var k = l.Substring(0, i).Trim().ToLowerInvariant(); var v = l.Substring(i + 1).Trim();
+        if (k == "content-length") int.TryParse(v, out len);
+        else if (k == "x-token") req.Token = v;
+      }
+      if (len > 16384) len = 16384;
+      var body = new byte[len]; int got = 0;
+      while (got < len) { int r = s.Read(body, got, len - got); if (r <= 0) break; got += r; }
+      req.Body = Encoding.UTF8.GetString(body, 0, got);
+      if (req.Method == "OPTIONS") { Write(s, 204, ""); c.Close(); return; }
+      Queue.Enqueue(req);
+      if (!req.Done.Wait(6000)) { req.Status = 503; req.Response = "{\"error\":\"busy\"}"; }
+      Write(s, req.Status, req.Response);
+    } catch {}
+    try { c.Close(); } catch {}
+  }
+  static void Write(Stream s, int status, string json) {
+    var body = Encoding.UTF8.GetBytes(json ?? "");
+    var txt = status == 200 ? "OK" : status == 204 ? "No Content" : status == 401 ? "Unauthorized" : status == 404 ? "Not Found" : "Error";
+    var h = "HTTP/1.1 " + status + " " + txt + "\r\n" +
+            "Content-Type: application/json; charset=utf-8\r\n" +
+            "Access-Control-Allow-Origin: *\r\n" +
+            "Access-Control-Allow-Headers: Content-Type, X-Token\r\n" +
+            "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
+            "Cache-Control: no-store\r\nConnection: close\r\n" +
+            "Content-Length: " + body.Length + "\r\n\r\n";
+    var hb = Encoding.ASCII.GetBytes(h);
+    s.Write(hb, 0, hb.Length); s.Write(body, 0, body.Length); s.Flush();
+  }
+}
+'@
+
 $script:AppIcon = $null
 try {
     $large = New-Object IntPtr[] 1
@@ -109,7 +216,7 @@ function Read-State {
 $CfgFile = Join-Path $StateDir 'ajustes.json'
 $PrepSeconds = 40   # segundos antes del apagado en que se cierra todo en orden
 function Read-Config {
-    $c = [ordered]@{ Warn = $true; Sound = $true; Docker = $true; CloseApps = $true; Lang = 'auto' }
+    $c = [ordered]@{ Warn = $true; Sound = $true; Docker = $true; CloseApps = $true; Remote = $false; Lang = 'auto' }
     if ((Test-Path $CfgFile) -and -not $script:ShotMode) {
         try {
             $j = Get-Content $CfgFile -Raw | ConvertFrom-Json
@@ -175,6 +282,17 @@ $script:Strings = @{
     tray_hidden_pending = 'Sigo en la bandeja para avisarte y cerrar todo en orden. Para salir del todo: clic derecho en el icono > Salir.'
     tray_tip_s = 'Apagado Pro - apagado en {0}'; tray_tip_r = 'Apagado Pro - reinicio en {0}'; tray_tip_idle = 'Apagado Pro - sin apagado programado'
     exit_confirm = "El apagado sigue programado, pero si sales no habrá aviso previo ni cierre en orden de los programas.`n`n¿Salir de todas formas?"
+    sec_phone = 'TELÉFONO'
+    sw_remote = 'Controlar desde el teléfono'
+    sw_remote_d = 'Programa, pospone y cancela con la app Apagado Pro para Android, en tu misma red Wi-Fi.'
+    remote_info = 'Este PC: {0}  ·  {1}'
+    phones_none = 'Ningún teléfono vinculado todavía.'; phones_n = 'Teléfonos vinculados: {0}'
+    pair_title = 'CÓDIGO PARA EL TELÉFONO'; pair_sub = 'Escríbelo en la app del teléfono. Vence en {0}.'
+    btn_pair = 'Vincular teléfono'; btn_unpair_all = 'Desvincular todos'
+    paired = 'Teléfono vinculado: {0}'; unpaired_all = 'Se desvincularon todos los teléfonos.'
+    remote_scheduled = 'Programado desde {0} para {1}.'; remote_canceled = 'Cancelado desde {0}.'
+    remote_err = 'No se pudo abrir la conexión: {0}'
+    fw_denied = 'Sin el permiso del firewall el teléfono no podrá conectarse. Apaga y enciende esta opción para pedirlo otra vez.'
   }
   en = @{
     culture = 'en-US'; time_fmt = 'h:mm tt'; date_fmt = 'dddd, MMMM d'
@@ -220,6 +338,17 @@ $script:Strings = @{
     tray_hidden_pending = "I'm in the tray to warn you and close everything cleanly. To quit completely: right-click the icon > Exit."
     tray_tip_s = 'Apagado Pro - shutdown in {0}'; tray_tip_r = 'Apagado Pro - restart in {0}'; tray_tip_idle = 'Apagado Pro - nothing scheduled'
     exit_confirm = "The shutdown stays scheduled, but if you exit there will be no alert and apps won't be closed gracefully.`n`nExit anyway?"
+    sec_phone = 'PHONE'
+    sw_remote = 'Control from your phone'
+    sw_remote_d = 'Schedule, snooze and cancel with the Apagado Pro Android app, on the same Wi-Fi network.'
+    remote_info = 'This PC: {0}  ·  {1}'
+    phones_none = 'No phone paired yet.'; phones_n = 'Paired phones: {0}'
+    pair_title = 'CODE FOR YOUR PHONE'; pair_sub = 'Enter it in the phone app. Expires in {0}.'
+    btn_pair = 'Pair a phone'; btn_unpair_all = 'Unpair all'
+    paired = 'Phone paired: {0}'; unpaired_all = 'All phones were unpaired.'
+    remote_scheduled = 'Scheduled from {0} for {1}.'; remote_canceled = 'Canceled from {0}.'
+    remote_err = 'Could not open the connection: {0}'
+    fw_denied = "Without the firewall permission your phone can't connect. Turn this option off and on to ask again."
   }
 }
 $script:LangCode = if ($Lang) { $Lang }
@@ -452,6 +581,30 @@ $xamlSrc = @'
       </Setter>
     </Style>
 
+    <!-- Barra de desplazamiento fina (Ajustes) -->
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="6"/>
+      <Setter Property="MinWidth" Value="6"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Track x:Name="PART_Track" IsDirectionReversed="True">
+              <Track.Thumb>
+                <Thumb>
+                  <Thumb.Template>
+                    <ControlTemplate TargetType="Thumb">
+                      <Border CornerRadius="3" Background="#2E3446"/>
+                    </ControlTemplate>
+                  </Thumb.Template>
+                </Thumb>
+              </Track.Thumb>
+            </Track>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style x:Key="SwTitle" TargetType="TextBlock">
       <Setter Property="Foreground" Value="White"/>
       <Setter Property="FontSize" Value="14"/>
@@ -532,7 +685,9 @@ $xamlSrc = @'
 
         <!-- Tarjeta de configuracion -->
         <!-- Tarjeta de ajustes (se muestra con el engranaje) -->
-        <Border x:Name="CardAjustes" Visibility="Collapsed" Margin="20,14,20,0" Padding="16" CornerRadius="16" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1">
+        <ScrollViewer x:Name="ScrollAjustes" Visibility="Collapsed" Margin="20,14,12,0" MaxHeight="560"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <Border x:Name="CardAjustes" Margin="0,0,8,0" Padding="16" CornerRadius="16" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1">
           <StackPanel>
             <TextBlock Text="{{sec_alerts}}" Style="{StaticResource Caption}" HorizontalAlignment="Left" Margin="0,0,0,10"/>
             <CheckBox x:Name="SwWarn" Style="{StaticResource Switch}">
@@ -571,6 +726,36 @@ $xamlSrc = @'
             </Border>
             <Border Height="1" Background="{StaticResource Line}" Margin="0,16"/>
 
+            <TextBlock Text="{{sec_phone}}" Style="{StaticResource Caption}" HorizontalAlignment="Left" Margin="0,0,0,10"/>
+            <CheckBox x:Name="SwRemote" Style="{StaticResource Switch}">
+              <StackPanel>
+                <TextBlock Text="{{sw_remote}}" Style="{StaticResource SwTitle}"/>
+                <TextBlock Text="{{sw_remote_d}}" Style="{StaticResource SwDesc}"/>
+              </StackPanel>
+            </CheckBox>
+            <StackPanel x:Name="PanelRemote" Visibility="Collapsed" Margin="0,12,0,0">
+              <Border Padding="12,10" CornerRadius="10" Background="#10141D">
+                <StackPanel>
+                  <TextBlock x:Name="LblRemoteInfo" Foreground="#C9CEDB" FontSize="12" TextWrapping="Wrap"/>
+                  <TextBlock x:Name="LblPhones" Foreground="#8A90A2" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                </StackPanel>
+              </Border>
+              <Border x:Name="PanelCodigo" Visibility="Collapsed" Margin="0,10,0,0" Padding="14,12" CornerRadius="12" Background="#16142A" BorderBrush="#3A2F7A" BorderThickness="1">
+                <StackPanel>
+                  <TextBlock Text="{{pair_title}}" Style="{StaticResource Caption}"/>
+                  <TextBlock x:Name="LblCodigo" Text="0 0 0 0" Foreground="White" FontSize="40" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                  <TextBlock x:Name="LblCodigoSub" Foreground="#A9A3D9" FontSize="12" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" Margin="0,2,0,0"/>
+                </StackPanel>
+              </Border>
+              <UniformGrid Columns="2" Margin="-3,8,-3,0">
+                <Button x:Name="BtnVincular" Style="{StaticResource BtnChip}" Content="{{btn_pair}}" Height="38"/>
+                <Button x:Name="BtnDesvincular" Style="{StaticResource BtnChip}" Content="{{btn_unpair_all}}" Height="38"/>
+              </UniformGrid>
+            </StackPanel>
+            <TextBlock x:Name="LblRemoteErr" Visibility="Collapsed" Foreground="#FF8A8A" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
+
+            <Border Height="1" Background="{StaticResource Line}" Margin="0,16"/>
+
             <TextBlock Text="{{sec_lang}}" Style="{StaticResource Caption}" HorizontalAlignment="Left" Margin="0,0,0,8"/>
             <Border Background="#0E1118" CornerRadius="12" Padding="4">
               <UniformGrid Columns="3">
@@ -587,6 +772,7 @@ $xamlSrc = @'
             </Grid>
           </StackPanel>
         </Border>
+        </ScrollViewer>
 
         <Border x:Name="CardConfig" Margin="20,14,20,0" Padding="16" CornerRadius="16" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1">
           <StackPanel>
@@ -1071,6 +1257,211 @@ function Stop-Schedule {
     else { Show-Toast ((T 'cancel_err') -f $code) '#FF8A8A' }
 }
 
+# ---------- Control desde el telefono ----------
+$ApiPort = 8790; $UdpPort = 8791          # Mando usa 8787/8788: no chocan
+$FwRuleName = 'Apagado Pro (telefono)'
+$PhonesFile = Join-Path $StateDir 'telefonos.json'
+$script:PairCode = $null; $script:PairExpires = [datetime]::MinValue; $script:PairFails = 0
+
+function Read-Phones {
+    $p = [pscustomobject]@{ PcId = ''; Devices = @() }
+    if (Test-Path $PhonesFile) {
+        try {
+            $j = Get-Content $PhonesFile -Raw | ConvertFrom-Json
+            if ($j.PcId) { $p.PcId = [string]$j.PcId }
+            $p.Devices = @($j.Devices | Where-Object { $_ -and $_.token })
+        } catch {}
+    }
+    if (-not $p.PcId) { $p.PcId = [guid]::NewGuid().ToString('N').Substring(0, 12) }
+    return $p
+}
+function Save-Phones {
+    if ($script:ShotMode) { return }
+    if (-not (Test-Path $StateDir)) { New-Item -ItemType Directory -Path $StateDir -Force | Out-Null }
+    [pscustomobject]@{ PcId = $script:Phones.PcId; Devices = @($script:Phones.Devices) } |
+        ConvertTo-Json -Depth 4 | Set-Content -Path $PhonesFile -Encoding UTF8
+}
+$script:Phones = Read-Phones
+$script:PcName = $env:COMPUTERNAME
+if ($script:ShotMode) { $script:PcName = if ($script:LangCode -eq 'es') { 'MI-PC' } else { 'MY-PC' } }   # capturas: sin datos reales
+
+function Get-LocalIPs {
+    if ($script:ShotMode) { return @('192.168.1.20') }
+    try {
+        @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop | Where-Object {
+            $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and
+            $_.InterfaceAlias -notmatch 'vEthernet|WSL|VPN|Loopback|Bluetooth|Tailscale|ZeroTier' -and
+            $_.PrefixOrigin -ne 'WellKnown'
+        } | Select-Object -ExpandProperty IPAddress)
+    } catch { @() }
+}
+
+function ConvertTo-UnixMs([datetime]$d) { ([DateTimeOffset]$d).ToUnixTimeMilliseconds() }
+
+function Get-StatusObject {
+    $o = [ordered]@{
+        app = 'apagadopro'; version = $AppVersion; id = $script:Phones.PcId; name = $script:PcName
+        now = ConvertTo-UnixMs (Get-Date); pending = $false
+        settings = [ordered]@{ warn = $script:Cfg.Warn; docker = $script:Cfg.Docker; closeApps = $script:Cfg.CloseApps }
+    }
+    if ($script:State) {
+        $o.pending = $true
+        $o.action = if ($script:State.Action -eq 'Reiniciar') { 'restart' } else { 'shutdown' }
+        $o.target = ConvertTo-UnixMs $script:State.Target
+        $o.start = ConvertTo-UnixMs $script:State.Start
+        $o.closing = [bool]$script:Prepared
+    }
+    return $o
+}
+
+function Set-Reply($req, $obj, [int]$status = 200) {
+    $req.Status = $status
+    $req.Response = ($obj | ConvertTo-Json -Compress -Depth 5)
+}
+
+function Invoke-Api($req) {
+    $body = $null
+    if ($req.Body) { try { $body = $req.Body | ConvertFrom-Json } catch {} }
+    $path = $req.Path.TrimEnd('/')
+
+    if ($path -eq '/api/hello') {
+        Set-Reply $req ([ordered]@{ app = 'apagadopro'; version = $AppVersion; id = $script:Phones.PcId; name = $script:PcName }); return
+    }
+    if ($req.Method -eq 'POST' -and $path -eq '/api/pair') {
+        if (-not $script:PairCode -or (Get-Date) -gt $script:PairExpires) { Set-Reply $req @{ error = 'nocode' } 403; return }
+        if ([string]$body.code -ne $script:PairCode) {
+            $script:PairFails++
+            if ($script:PairFails -ge 5) { Stop-Pairing }   # demasiados intentos: hay que pedir otro codigo
+            Set-Reply $req @{ error = 'badcode' } 403; return
+        }
+        $name = ([string]$body.device).Trim(); if (-not $name) { $name = 'Android' }
+        if ($name.Length -gt 40) { $name = $name.Substring(0, 40) }
+        $token = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+        $script:Phones.Devices = @($script:Phones.Devices) + [pscustomobject]@{ name = $name; token = $token; added = (Get-Date).ToString('s') }
+        Save-Phones
+        Stop-Pairing
+        Update-RemoteUI
+        Show-Toast ((T 'paired') -f $name)
+        Set-Reply $req ([ordered]@{ token = $token; id = $script:Phones.PcId; name = $script:PcName; version = $AppVersion }); return
+    }
+
+    $dev = $null
+    if ($req.Token) { $dev = @($script:Phones.Devices) | Where-Object { $_.token -eq $req.Token } | Select-Object -First 1 }
+    if (-not $dev) { Set-Reply $req @{ error = 'unauthorized' } 401; return }
+
+    switch ("$($req.Method) $path") {
+        'GET /api/status' { Set-Reply $req (Get-StatusObject) }
+        'POST /api/schedule' {
+            $action = if ($body.action -eq 'restart') { 'Reiniciar' } else { 'Apagar' }
+            $now = Get-Date; $target = $null
+            if ($body.at -and ([string]$body.at -match '^(\d{1,2}):(\d{2})$')) {
+                $h = [int]$Matches[1]; $m = [int]$Matches[2]
+                if ($h -le 23 -and $m -le 59) {
+                    $target = $now.Date.AddHours($h).AddMinutes($m)
+                    if ($target -le $now.AddSeconds(30)) { $target = $target.AddDays(1) }
+                }
+            } elseif ($body.minutes) {
+                $mins = [int]$body.minutes
+                if ($mins -ge 1 -and $mins -le (999 * 60 + 59)) { $target = $now.AddMinutes($mins) }
+            }
+            if (-not $target) { Set-Reply $req @{ error = 'badtime' } 400; return }
+            $ok = @(Set-Schedule $target $now $action)[-1] -eq $true
+            if ($ok) {
+                if ($action -eq 'Reiniciar') { $RbReiniciar.IsChecked = $true } else { $RbApagar.IsChecked = $true }
+                Show-Toast ((T 'remote_scheduled') -f $dev.name, (Format-When $target))
+                Set-Reply $req (Get-StatusObject)
+            } else { Set-Reply $req @{ error = 'windows' } 500 }
+        }
+        'POST /api/snooze' {
+            $mins = [int]$body.minutes
+            if (-not $script:State) { Set-Reply $req @{ error = 'nothing' } 409; return }
+            if ($mins -lt 1 -or $mins -gt 240) { Set-Reply $req @{ error = 'badtime' } 400; return }
+            Move-Schedule $mins
+            Set-Reply $req (Get-StatusObject)
+        }
+        'POST /api/cancel' {
+            Stop-Schedule
+            Show-Toast ((T 'remote_canceled') -f $dev.name)
+            Set-Reply $req (Get-StatusObject)
+        }
+        'POST /api/unpair' {
+            $script:Phones.Devices = @(@($script:Phones.Devices) | Where-Object { $_.token -ne $req.Token })
+            Save-Phones; Update-RemoteUI
+            Set-Reply $req @{ ok = $true }
+        }
+        default { Set-Reply $req @{ error = 'notfound' } 404 }
+    }
+}
+
+# Atiende en el hilo de la interfaz los pedidos que dejo el servidor
+function Invoke-ApiQueue {
+    $req = $null
+    while ([ApxServer]::Queue.TryDequeue([ref]$req)) {
+        try { Invoke-Api $req }
+        catch { $req.Status = 500; $req.Response = (@{ error = $_.Exception.Message } | ConvertTo-Json -Compress) }
+        finally { $req.Done.Set() }
+    }
+}
+
+function Update-Discovery {
+    [ApxServer]::Discovery = ([ordered]@{ apagadopro = 1; id = $script:Phones.PcId; name = $script:PcName; port = $ApiPort; version = $AppVersion } | ConvertTo-Json -Compress)
+}
+
+function Test-FirewallRule {
+    try { return [bool](Get-NetFirewallRule -DisplayName $FwRuleName -ErrorAction Stop) } catch { return $false }
+}
+# Pide permiso de administrador (UAC) una sola vez para abrir los puertos en redes privadas
+function Add-FirewallRule {
+    $cmd = "New-NetFirewallRule -DisplayName '$FwRuleName' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $ApiPort -Profile Private,Domain | Out-Null; " +
+           "New-NetFirewallRule -DisplayName '$FwRuleName' -Direction Inbound -Action Allow -Protocol UDP -LocalPort $UdpPort -Profile Private,Domain | Out-Null"
+    try {
+        Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$cmd`""
+    } catch { return $false }   # el usuario dijo que no
+    return (Test-FirewallRule)
+}
+
+function Start-Remote {
+    Update-Discovery
+    if (-not [ApxServer]::Start($ApiPort, $UdpPort)) {
+        $LblRemoteErr.Text = (T 'remote_err') -f [ApxServer]::Error
+        $LblRemoteErr.Visibility = 'Visible'
+        return $false
+    }
+    $LblRemoteErr.Visibility = 'Collapsed'
+    return $true
+}
+function Stop-Remote { [ApxServer]::Stop(); Stop-Pairing }
+
+function Start-Pairing {
+    $script:PairCode = '{0:D4}' -f (Get-Random -Minimum 0 -Maximum 10000)
+    $script:PairExpires = (Get-Date).AddMinutes(3)
+    $script:PairFails = 0
+    $LblCodigo.Text = ($script:PairCode.ToCharArray() -join ' ')
+    $PanelCodigo.Visibility = 'Visible'
+    Update-PairingUI
+}
+function Stop-Pairing {
+    $script:PairCode = $null
+    if ($PanelCodigo) { $PanelCodigo.Visibility = 'Collapsed' }
+}
+function Update-PairingUI {
+    if (-not $script:PairCode) { return }
+    $left = $script:PairExpires - (Get-Date)
+    if ($left.TotalSeconds -le 0) { Stop-Pairing; return }
+    $LblCodigoSub.Text = (T 'pair_sub') -f ('{0}:{1:00}' -f [math]::Floor($left.TotalMinutes), $left.Seconds)
+}
+
+function Update-RemoteUI {
+    $on = [bool]$script:Cfg.Remote
+    $PanelRemote.Visibility = if ($on) { 'Visible' } else { 'Collapsed' }
+    $ips = Get-LocalIPs
+    $ipTxt = if ($ips.Count) { $ips -join ', ' } else { '?' }
+    $LblRemoteInfo.Text = (T 'remote_info') -f $script:PcName, $ipTxt
+    $n = @($script:Phones.Devices).Count
+    $LblPhones.Text = if ($n) { (T 'phones_n') -f $n } else { T 'phones_none' }
+    $BtnDesvincular.IsEnabled = ($n -gt 0)
+}
+
 # ---------- Bandeja del sistema ----------
 $script:Tray = New-Object System.Windows.Forms.NotifyIcon
 $script:Tray.Icon = $script:AppIcon
@@ -1121,6 +1512,7 @@ function Request-Exit {
 function Exit-App([switch]$Restart) {
     $script:Exiting = $true
     $script:Ticker.Stop()
+    try { $script:ApiTimer.Stop(); [ApxServer]::Stop() } catch {}
     try { $script:WarnWin.Close() } catch {}
     $script:Tray.Visible = $false
     $script:Tray.Dispose()
@@ -1156,11 +1548,12 @@ $script:WarnWin.Add_Closing({ param($s, $e) if (-not $script:Exiting) { $e.Cance
 
 # Ajustes
 function Show-Ajustes([bool]$on) {
-    $CardAjustes.Visibility = if ($on) { 'Visible' } else { 'Collapsed' }
+    $ScrollAjustes.Visibility = if ($on) { 'Visible' } else { 'Collapsed' }
+    if ($on) { $ScrollAjustes.ScrollToTop() }
     $CardConfig.Visibility  = if ($on) { 'Collapsed' } else { 'Visible' }
     $RingBox.Visibility     = if ($on) { 'Collapsed' } else { 'Visible' }
 }
-$BtnAjustes.Add_Click({ Show-Ajustes ($CardAjustes.Visibility -ne 'Visible') })
+$BtnAjustes.Add_Click({ Show-Ajustes ($ScrollAjustes.Visibility -ne 'Visible') })
 $BtnListo.Add_Click({ Show-Ajustes $false })
 $SwWarn.IsChecked   = $script:Cfg.Warn
 $SwSound.IsChecked  = $script:Cfg.Sound
@@ -1171,6 +1564,31 @@ $SwWarn.Add_Click({   $script:Cfg.Warn = [bool]$SwWarn.IsChecked; $SwSound.IsEna
 $SwSound.Add_Click({  $script:Cfg.Sound = [bool]$SwSound.IsChecked; Save-Config })
 $SwDocker.Add_Click({ $script:Cfg.Docker = [bool]$SwDocker.IsChecked; Save-Config })
 $SwClose.Add_Click({  $script:Cfg.CloseApps = [bool]$SwClose.IsChecked; Save-Config })
+
+# Telefono
+$SwRemote.IsChecked = $script:Cfg.Remote
+$SwRemote.Add_Click({
+    if ($SwRemote.IsChecked) {
+        if (-not (Test-FirewallRule)) {
+            if (-not (Add-FirewallRule)) {
+                $LblRemoteErr.Text = T 'fw_denied'; $LblRemoteErr.Visibility = 'Visible'
+            }
+        }
+        $script:Cfg.Remote = $true; Save-Config
+        if (Start-Remote) { Update-RemoteUI; if (@($script:Phones.Devices).Count -eq 0) { Start-Pairing } }
+        Save-Phones   # guarda el id del PC
+    } else {
+        $script:Cfg.Remote = $false; Save-Config
+        Stop-Remote
+        $LblRemoteErr.Visibility = 'Collapsed'
+    }
+    Update-RemoteUI
+})
+$BtnVincular.Add_Click({ Start-Pairing })
+$BtnDesvincular.Add_Click({
+    $script:Phones.Devices = @(); Save-Phones; Stop-Pairing; Update-RemoteUI
+    Show-Toast (T 'unpaired_all')
+})
 
 # Idioma: se guarda y la app se reabre en el idioma nuevo
 $LblVersion.Text = "v$AppVersion"
@@ -1287,6 +1705,14 @@ Update-Preview
 Update-Display
 $script:Ticker.Start()
 
+# Pedidos del telefono: se revisan cada 100 ms
+$script:ApiTimer = New-Object System.Windows.Threading.DispatcherTimer
+$script:ApiTimer.Interval = [TimeSpan]::FromMilliseconds(100)
+$script:ApiTimer.Add_Tick({ Invoke-ApiQueue; Update-PairingUI })
+$script:ApiTimer.Start()
+if ($script:Cfg.Remote -and -not $script:ShotMode) { [void](Start-Remote) }
+Update-RemoteUI
+
 $script:App = New-Object System.Windows.Application
 $script:App.ShutdownMode = 'OnExplicitShutdown'
 # Un error inesperado no debe cerrar la app: se muestra abajo y se sigue
@@ -1320,11 +1746,16 @@ if ($script:ShotMode) {
                 2 { Save-Shot $window 'main'
                     $script:State = [pscustomobject]@{ Target = (Get-Date).AddMinutes(83).AddSeconds(12); Start = (Get-Date).AddMinutes(-37); Action = 'Apagar' }
                     Reset-Checkpoints; $script:UrgentMode = $null; Update-Display }
-                3 { Save-Shot $window 'counting'; Show-Ajustes $true }
-                4 { Save-Shot $window 'settings'; Show-Ajustes $false
+                3 { Save-Shot $window 'counting'
+                    $script:Cfg.Remote = $true; $SwRemote.IsChecked = $true; Update-RemoteUI
+                    Start-Pairing; $script:PairCode = '4821'; $LblCodigo.Text = '4 8 2 1'
+                    Show-Ajustes $true }
+                4 { Save-Shot $window 'settings'
+                    $ScrollAjustes.ScrollToVerticalOffset(($SwRemote.TranslatePoint([System.Windows.Point]::new(0, 0), $CardAjustes)).Y - 40) }
+                5 { Save-Shot $window 'phone'; Show-Ajustes $false
                     $script:State = [pscustomobject]@{ Target = (Get-Date).AddSeconds(272); Start = (Get-Date).AddMinutes(-30); Action = 'Apagar' }
                     Reset-Checkpoints; $script:UrgentMode = $null; Update-Display }
-                5 { Save-Shot $script:WarnWin 'alert'; Save-Shot $window 'urgent' }
+                6 { Save-Shot $script:WarnWin 'alert'; Save-Shot $window 'urgent' }
                 default { $script:ShotTimer.Stop(); $script:State = $null; Exit-App }
             }
         })
